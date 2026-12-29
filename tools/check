@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run the release suite with no desktop or hardware service on the bus.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+work=$(mktemp -d /tmp/xmg-check.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
+export HOME="$work/home" XDG_RUNTIME_DIR="$work/runtime"
+export QT_QPA_PLATFORM=offscreen DBUS_SYSTEM_BUS_ADDRESS="unix:path=$work/absent"
+mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+cmake --preset release -B "$work/build" -DKTC_HISTORY_DIR:PATH=
+cmake --build "$work/build" --parallel 4
+dbus-run-session -- ctest --test-dir "$work/build" --output-on-failure --parallel 3

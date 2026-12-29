@@ -1,0 +1,12 @@
+[Unit]
+Description=XMG Thermik Diagnose in der Benutzersitzung
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=de.ktc.Diagnostics1
+ExecStart="@CMAKE_INSTALL_FULL_BINDIR@/ktc" watch --service
+UMask=0077
+NoNewPrivileges=yes
+Restart=no
+StandardOutput=null

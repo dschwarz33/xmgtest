@@ -1,0 +1,15 @@
+// ktc-scan-v1 @UID@
+// The installation replaces both placeholders for one local account.
+// Never grant access, alter other actions or cache a decision across leases.
+polkit.addRule(function(action, subject) {
+    if (action.id !== "org.freedesktop.NetworkManager.wifi.scan" ||
+        !subject.active || !subject.local || subject.user !== "@USER@")
+        return polkit.Result.NOT_HANDLED;
+    try {
+        if (polkit.spawn(["/usr/libexec/ktc-scan-probe", "@UID@"]) === "held-v1")
+            return polkit.Result.NO;
+    } catch (error) {
+        // Fall through on missing helper, system policy restrictions or timeout.
+    }
+    return polkit.Result.NOT_HANDLED;
+});

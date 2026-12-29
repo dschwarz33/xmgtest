@@ -1,0 +1,2 @@
+# Restrict the opt-in interface to root and the active local seat.
+SUBSYSTEM=="misc", KERNEL=="ktc_fans", MODE="0600", TAG+="uaccess"

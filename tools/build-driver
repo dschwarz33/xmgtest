@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Build the optional Linux driver without installing it or invoking root.
+set -euo pipefail
+umask 077
+src="$(cd -- "$(dirname -- "$0")/../driver" && pwd)"
+kernel="/lib/modules/$(uname -r)/build"
+if [[ ! -f "$kernel/Makefile" ]]; then
+    echo "Kernelentwicklungspaket für $(uname -r) fehlt." >&2
+    exit 1
+fi
+out="$(mktemp -d /tmp/ktc-hwmon.XXXXXXXX)"
+cp "$src"/{Kbuild,ktc_hwmon.c,ktc_control.c,ktc_private.h,ktc_policy.h,ktc_uapi.h,xne16a25.h} "$out/"
+make -C "$kernel" M="$out" W=1 modules
+modinfo -F vermagic "$out/ktc_xmg.ko"
+sha256sum "$out/ktc_xmg.ko"

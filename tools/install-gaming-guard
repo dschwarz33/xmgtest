@@ -1,0 +1,150 @@
+#!/usr/bin/python3 -I
+"""Explicit optional Fedora installation. Staging never touches system policy."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+ASSETS = Path(__file__).resolve().parents[1] / "assets"
+RULE = "usr/share/polkit-1/rules.d/35-ktc-gaming-scan.rules"
+CONF = "usr/lib/tmpfiles.d/ktc-gaming-scan.conf"
+HELPER = "usr/libexec/ktc-scan-probe"
+MAX_HELPER_BYTES = 16 * 1024 * 1024
+
+
+def check(ok, detail):
+    if not ok:
+        raise ValueError(detail)
+
+
+def account(stage):
+    if stage:
+        check(os.geteuid() != 0, "Testverzeichnis nur als normaler Benutzer verwenden.")
+        uid = os.getuid()
+    else:
+        check(os.geteuid() == 0, "Für das System ausdrücklich mit sudo aufrufen.")
+        uid = int(os.environ.get("SUDO_UID", "0"))
+        check(uid > 0, "Kein aufrufendes Benutzerkonto gefunden.")
+    name = pwd.getpwuid(uid).pw_name
+    check(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9._-]*", name), "Ungeeigneter lokaler Kontoname.")
+    return name, uid
+
+
+def trusted(path):
+    info = path.lstat()
+    return info.st_uid == os.geteuid() and stat.S_ISREG(info.st_mode) and not info.st_mode & 0o022
+
+
+def install(path, data, mode, created):
+    # Publish complete files without ever replacing another installation.
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".ktc-stage-") as f:
+        f.write(data)
+        f.flush()
+        os.fchmod(f.fileno(), mode)
+        os.link(f.name, path)
+        created.append(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Optionaler WLAN-Scanschutz für ein lokales Konto")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--install", type=Path, metavar="BUILD", help="Aus einem geprüften Build installieren")
+    action.add_argument("--remove", action="store_true", help="Eigene Installation zurücknehmen")
+    parser.add_argument("--stage", type=Path, metavar="ORDNER", help="Nur privates Testverzeichnis")
+    args = parser.parse_args()
+    name, uid = account(args.stage)
+    root = args.stage.absolute() if args.stage else Path("/")
+    if args.stage:
+        check(root != Path("/") and root.resolve() == root, "Ungeeignetes Testverzeichnis.")
+        if args.install:
+            root.mkdir(mode=0o700)
+        check(root.stat().st_uid == os.geteuid(), "Fremdes Testverzeichnis.")
+    rule, conf, helper = (root / rel for rel in (RULE, CONF, HELPER))
+    runtime = root / f"run/ktc-gaming-scan-{uid}"
+    for path in (rule, conf, helper, runtime):
+        if args.stage and args.install:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        for directory in path.parents:
+            check(directory.resolve() == directory and directory.is_dir(), "Ungeeigneter Zielordner.")
+            info = directory.stat()
+            check(info.st_uid == os.geteuid() and not info.st_mode & 0o022,
+                  "Zielordner ist nicht geschützt.")
+            if directory == root:
+                break
+
+    def render(path):
+        text = (ASSETS / path.name).read_text(encoding="utf-8")
+        return text.replace("@UID@", str(uid)).replace("@USER@", name).encode()
+
+    def config(data):
+        return render(conf) + f"# probe-sha256 {hashlib.sha256(data).hexdigest()}\n".encode()
+
+    if args.remove:
+        # Keep the UID-bound manifest until the last unlink. A retry after
+        # interruption may find only a suffix of the verified removal order.
+        found = [os.path.lexists(p) for p in (rule, runtime, helper, conf)]
+        if not any(found):
+            print("Keine optionale Integration vorhanden.")
+            return
+        has_rule, has_runtime, has_helper, has_conf = found
+        check(has_conf and trusted(conf), "Startkonfiguration fehlt oder ist fremd.")
+        if has_helper:
+            check(trusted(helper) and helper.stat().st_size <= MAX_HELPER_BYTES and
+                  conf.read_bytes() == config(helper.read_bytes()),
+                  "Prüfhelfer oder Benutzerkonto weicht ab. Abbruch.")
+        else:
+            marker = re.escape(render(conf)) + rb"# probe-sha256 [0-9a-f]{64}\n"
+            check(not has_rule and not has_runtime and re.fullmatch(marker, conf.read_bytes()),
+                  "Unvollständige Installation. Dateien vor dem Entfernen prüfen.")
+        if has_rule:
+            check(trusted(rule) and rule.read_bytes() == render(rule), "Abweichende Regel.")
+        if has_runtime:
+            check(trusted(runtime) and runtime.stat().st_size == 0, "Fremde Laufzeitdatei.")
+        rule.unlink(missing_ok=True)
+        runtime.unlink(missing_ok=True)
+        helper.unlink(missing_ok=True)
+        conf.unlink()
+        print("Optionale Integration entfernt.")
+        return
+
+    binary = args.install / Path(HELPER).name
+    check(stat.S_ISREG(binary.lstat().st_mode) and binary.stat().st_size <= MAX_HELPER_BYTES,
+          "Ungültiger Prüfhelfer.")
+    payload = binary.read_bytes()
+    check(payload.startswith(b"\x7fELF") and b"held-v1" in payload, "Falsche Protokollversion.")
+    check(not any(os.path.lexists(p) for p in (rule, conf, helper, runtime)),
+          "Vorhandene Dateien bleiben unverändert.")
+    created = []
+    try:
+        install(helper, payload, 0o755, created)
+        install(conf, config(payload), 0o644, created)
+        install(runtime, b"", 0o600, created)
+        if not args.stage:
+            subprocess.run(["/usr/bin/systemd-tmpfiles", "--create", str(conf)], check=True)
+            check(trusted(runtime) and stat.S_IMODE(runtime.stat().st_mode) == 0o640,
+                  "Laufzeitdatei oder Leserechte fehlen.")
+            acl = subprocess.check_output(["/usr/bin/getfacl", "-ncp", str(runtime)], text=True)
+            expected = {"user::rw-", f"user:{uid}:r--", f"user:{pwd.getpwnam('polkitd').pw_uid}:r--",
+                        "group::---", "mask::r--", "other::---"}
+            check(set(acl.split()) == expected, "Unerwartete ACL der Laufzeitdatei.")
+        install(rule, render(rule), 0o644, created)
+        if not args.stage and Path("/usr/bin/restorecon").exists():
+            subprocess.run(["/usr/bin/restorecon", *map(str, created)], check=True)
+    except BaseException:
+        for path in reversed(created):
+            path.unlink(missing_ok=True)
+        raise
+    print("Testbaum erstellt." if args.stage else "Regel vorbereitet. Wirkung noch nicht bestätigt.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"Abbruch. {error}")

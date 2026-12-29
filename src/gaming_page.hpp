@@ -1,0 +1,50 @@
+#pragma once
+#include "gaming_worker.hpp"
+#include <QJsonObject>
+#include <QWidget>
+#include <memory>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QTimer;
+class QTableWidget;
+
+namespace ktc::gaming {
+class Page final:public QWidget {
+public:
+    explicit Page(std::shared_ptr<netdiag::Feed> feed,QWidget *parent=nullptr);
+    ~Page() override;
+    void shutdown();
+    [[nodiscard]] bool settled() const;
+    [[nodiscard]] bool uncertain() const;
+    // GUI thread. Reads a snapshot only, without profile names or identifiers.
+    [[nodiscard]] QJsonObject consoleStatus() const;
+private:
+    void showEvent(QShowEvent *event) override;
+    void toggle();
+    void begin(const Options &options);
+    void refresh();
+    void loadProfiles();
+    void edited();
+    void flushDraft();
+    [[nodiscard]] Options selection() const;
+    std::shared_ptr<netdiag::Feed> feed_;
+    std::unique_ptr<Worker> worker_;
+    Status last_;
+    Options approved_;
+    QList<ProfileChoice> choices_;
+    bool listed_=false;
+    bool closing_=false,stopping_=false,busy_=false,saveFailed_=false;
+    bool listing_=false,dirty_=false,draftFailed_=false;
+    QComboBox *mode_,*profile_;
+    QLineEdit *game_;
+    QCheckBox *probe_,*guard_;
+    QPushButton *button_,*reload_;
+    QLabel *phase_,*guardState_,*latency_,*counts_,*notice_,*gameLabel_,*profileState_;
+    QTimer *timer_,*draftTimer_;
+    QTableWidget *table_;
+};
+}

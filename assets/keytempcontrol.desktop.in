@@ -1,0 +1,33 @@
+[Desktop Entry]
+Type=Application
+Name=XMG Thermik
+GenericName=Temperaturmonitor
+Comment=Temperaturen messen, Energieprofile wählen und XMG OASIS verbinden
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/xmg-thermik
+Icon=keytempcontrol
+Terminal=false
+Categories=System;Monitor;
+StartupNotify=true
+Keywords=Thermik;KeyTempControl;XMG;OASIS;Temperatur;Lüfter;CPU;GPU;Sensoren;PoE;Thermal;Bluetooth;
+
+Actions=Diagnose;Benchmark;Energie;Mark;Session;
+
+[Desktop Action Diagnose]
+Name=Diagnose öffnen
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/xmg-thermik --diagnostics
+
+[Desktop Action Mark]
+Name=Vorfall markieren
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/xmg-thermik --mark
+
+[Desktop Action Session]
+Name=Laufende Messung anzeigen
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/xmg-thermik --session
+
+[Desktop Action Benchmark]
+Name=Benchmark auswählen
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/xmg-thermik --benchmark
+
+[Desktop Action Energie]
+Name=Energieprofile anzeigen
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/xmg-thermik --energy

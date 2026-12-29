@@ -1,0 +1,2 @@
+obj-m := ktc_xmg.o
+ktc_xmg-y := ktc_hwmon.o ktc_control.o
