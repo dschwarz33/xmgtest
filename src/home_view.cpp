@@ -5,12 +5,14 @@
 #include "quality.hpp"
 #include "telemetry.hpp"
 #include <QApplication>
+#include <QClipboard>
 #include <QDBusConnection>
 #include <QDesktopServices>
 #include <QFrame>
 #include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
@@ -463,6 +465,31 @@ QWidget *View::processes() {
         enableStop();
     });
     connect(table->selectionModel(),&QItemSelectionModel::selectionChanged,this,&View::enableStop);
+    table->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(table,&QTableView::customContextMenuRequested,this,[this,table](QPoint position) {
+        const auto cell=table->indexAt(position);
+        if (!cell.isValid() || closing_ || stopping_) return;
+        table->selectRow(cell.row());
+        const auto targets=all_.selection();
+        if (targets.isEmpty()) return;
+        auto *menu=new QMenu(table);
+        menu->setObjectName("taskMenu");
+        connect(menu,&QMenu::aboutToHide,menu,&QObject::deleteLater);
+        auto *end=menu->addAction(stop_->text());
+        end->setEnabled(stop_->isEnabled());
+        connect(end,&QAction::triggered,this,[this,targets] {
+            // While the menu is open a live refresh may move or replace a row.
+            if (targets==all_.selection()) requestStop();
+        });
+        menu->addSeparator();
+        auto *copy=menu->addAction(targets.size()==1?ui::tr("PID kopieren","Copy PID"):ui::tr("PIDs kopieren","Copy PIDs"));
+        connect(copy,&QAction::triggered,this,[targets] {
+            QStringList ids;
+            for (const auto &task:targets) ids<<QString::number(task.pid);
+            QApplication::clipboard()->setText(ids.join(", "));
+        });
+        menu->popup(table->viewport()->mapToGlobal(position));
+    });
     auto *shortcut=new QShortcut(QKeySequence::Delete,table);
     shortcut->setContext(Qt::WidgetShortcut);
     shortcut->setAutoRepeat(false);

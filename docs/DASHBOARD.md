@@ -12,7 +12,7 @@ Die Laufwerksübersicht zeigt die Belegung pro Dateisystem. Der grüne Pfeil am 
 
 1. Über **Name oder PID suchen** die Liste eingrenzen. Sie enthält eigene Prozesse. Linux kann Namen kürzen. Mehrere unabhängige Programme können dadurch denselben Namen haben.
 2. Auf einen Gruppennamen klicken oder mit den Pfeiltasten nach rechts und links auf- und zuklappen. Die Kopfzeile zeigt die Summe, darunter stehen die einzelnen PIDs. Ein Klick auf eine Spaltenüberschrift sortiert die Liste.
-3. Eine Einzelzeile auswählen und **Prozess beenden** oder **Entf** drücken. Auf der Gruppenzeile heißt der Button **Gruppe beenden**. Im Bestätigungsdialog stehen die betroffenen PIDs unter den Details. Ungespeicherte Daten können verloren gehen.
+3. Eine Einzelzeile auswählen und über das Rechtsklick-Menü oder den Button **Prozess beenden** wählen. Auch **Entf** öffnet die Rückfrage. Auf der Gruppenzeile heißt der Button **Gruppe beenden**. Im Bestätigungsdialog stehen die betroffenen PIDs unter den Details. Ungespeicherte Daten können verloren gehen.
 
 Die Auswahl folgt den Prozessidentitäten auch beim Sortieren. Ändert sich die Gruppe vor der Bestätigung, verfällt die Auswahl. Unmittelbar vor dem Signal prüft die App Benutzer, PID, Namen und Startzeit erneut. Sie sendet `SIGTERM` über ein Linux-`pidfd`. Bleibt ein Programm aktiv, meldet sie das offene Ergebnis. Es gibt keine automatische Eskalation. Die App selbst und wichtige Teile der Desktop-Sitzung sind geschützt.
 

@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMenu>
 #include <QFileInfo>
 #include <QLocale>
 #include <QProgressBar>
@@ -172,6 +173,29 @@ void checkHome(Shell &shell,home::View &view,const QString &output) {
     QCoreApplication::processEvents();
     const auto path=QFileInfo(output).absolutePath();
     if (!output.isEmpty()) assert(shell.grab().save(path+"/Processes.png","PNG"));
+    const auto context=[&](int row,const QString &text) {
+        tableAll->customContextMenuRequested(tableAll->visualRect(matches->index(row,2)).center());
+        auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        assert(menu && menu->actions().first()->text()==text);
+        menu->hide();
+        return menu->actions().first();
+    };
+    const int group=tableAll->selectionModel()->selectedRows().first().row();
+    auto *single=context(group+1,"Prozess beenden");
+    assert(matches->selection().size()==1);
+    single->trigger();
+    auto *singleBox=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+    assert(singleBox && singleBox->text().contains("PID 104"));
+    singleBox->reject();
+    auto *groupAction=context(group,"Gruppe beenden");
+    assert(matches->selection().size()==2);
+    tableAll->selectRow(0);
+    groupAction->trigger();
+    assert(!view.actionBusy() && !stops);
+    context(group,"Gruppe beenden")->trigger();
+    auto *groupBox=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+    assert(groupBox && groupBox->detailedText().contains("104, 105"));
+    groupBox->reject();
     const auto ask=[&] {
         stop->click();
         assert(view.actionBusy() && !stop->isEnabled());

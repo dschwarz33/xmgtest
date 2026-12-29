@@ -19,6 +19,11 @@ QString styleSheet() {
     return QStringLiteral(R"(
 QWidget {color:#ebeff5; font:14px "Noto Sans"; selection-background-color:#25554f;}
 QMainWindow, QDialog, QWidget#center, QMenu, QScrollArea {background:#0e1116;}
+QMenu#taskMenu {padding:5px;border:1px solid #394555;background:#181e27;}
+QMenu#taskMenu::item {padding:7px 22px 7px 13px;border-radius:5px;}
+QMenu#taskMenu::item:selected {color:#81edc7;background:#233e39;}
+QMenu#taskMenu::item:disabled {color:#778495;}
+QMenu#taskMenu::separator {margin:4px 8px;height:1px;background:#313d4d;}
 QScrollArea>QWidget>QWidget {background:transparent;}
 QLabel {background:transparent;border:none;}
 QLabel#sub {color:#a1adbf;font-size:13px}
