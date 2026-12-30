@@ -509,7 +509,7 @@ int main(int argc,char **argv) {
     auto *board=page.findChild<QPushButton *>("boardMode");
     auto *program=page.findChild<QPushButton *>("programMode");
     assert(page.findChildren<QSpinBox *>().empty());
-    page.findChild<QPushButton *>("curvePreview")->click();
+    assert(!page.findChild<QWidget *>("curvePlot")->parentWidget()->isHidden());
     auto *editor=page.findChild<QWidget *>("curveEditor");
     auto button=[&](const QString &name)->QPushButton * {
         for (auto *item:page.findChildren<QPushButton *>())
@@ -548,7 +548,7 @@ int main(int argc,char **argv) {
     auto *undo=page.findChild<QPushButton *>("undoCurve");
     auto *fan1=button("Lüfter 1");
     auto *fan2=button("Lüfter 2");
-    assert(plot && undo && copy && fan1->isChecked());
+    assert(plot && plot->isVisible() && undo && copy && fan1->isChecked());
     assert(!undo->isEnabled() && !copy->isEnabled());
     const auto preset=ktc::curve::gaming();
     // cancelLogin can synchronously revoke editing, clearing the hovered point.

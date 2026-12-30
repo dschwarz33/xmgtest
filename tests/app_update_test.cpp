@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QEventLoop>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
@@ -42,6 +43,8 @@ v='88.12.1'
 sha='a'*40
 if sys.argv[1]=='check':
     print(json.dumps(dict(step='candidate',version=v,commit=sha)),flush=True)
+    print(json.dumps(dict(step='note',text='wrong commit',commit='b'*40)),flush=True)
+    print(json.dumps(dict(step='note',text='New update',commit=sha)),flush=True)
 elif sys.argv[1]=='prepare' and sys.argv[3:]==[v,sha]:
     print(json.dumps(dict(step='ready')),flush=True)
     if sys.stdin.readline()=='install\n':
@@ -62,6 +65,7 @@ else:
     check->click();
     waitUntil([&]{return check->isEnabled();});
     assert(notices==1 && apply->isVisible());
+    assert(owner.findChild<QPlainTextEdit *>("releaseNotes")->toPlainText()=="New update");
     const auto confirm=[&](QMessageBox::StandardButton response) {
         apply->click();
         assert(update.busy());
@@ -79,15 +83,15 @@ else:
     assert(!apply->isVisible());
     check->click();
     waitUntil([&]{return check->isEnabled();});
-    confirm(QMessageBox::Ok);
-    waitUntil([&]{return !update.busy();});
     int quits=0;
     update.requestQuit=[&] {
         ++quits;
         apply->click();
         if (quits==2) update.shutdown();
     };
-    apply->click();
+    confirm(QMessageBox::Ok);
+    assert(owner.findChild<QDialog *>("updateWindow")->isVisible());
+    waitUntil([&]{return quits==1;});
     assert(quits==1 && !update.commit([](QString){assert(false);}));
     apply->click();
     assert(quits==2);
@@ -95,6 +99,30 @@ else:
     assert(update.commit([&](QString error){assert(error.isEmpty());++completed;}));
     assert(update.installing() && !update.commit([](QString){assert(false);}));
     waitUntil([&]{return !update.busy();});
-    assert(completed==1);
+    assert(completed==1 && !owner.findChild<QDialog *>("updateWindow")->isVisible());
     update.drainOnExit();
+    {
+        QWidget main;
+        AppUpdate single(new QVBoxLayout(&main),worker);
+        main.show();
+        int calls=0,stops=0,installed=0;
+        single.pendingWork=[&]{return calls++==0;};
+        single.requestQuit=[&]{
+            ++stops;
+            single.shutdown();
+            assert(single.commit([&](QString error){assert(error.isEmpty());++installed;}));
+            main.hide();
+            assert(main.findChild<QDialog *>("updateWindow")->isVisible());
+        };
+        auto *install=main.findChild<QPushButton *>("applyUpdate");
+        single.startup();
+        waitUntil([&]{return install->isVisible();});
+        install->click();
+        auto *question=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        assert(question && question->defaultButton()==question->button(QMessageBox::Cancel));
+        question->button(QMessageBox::Ok)->click();
+        waitUntil([&]{return installed>0;});
+        assert(calls==2 && stops==1 && installed==1 && !single.busy());
+        single.drainOnExit();
+    }
 }

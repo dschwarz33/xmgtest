@@ -31,6 +31,9 @@ public:
     bool readyForMode();
 private:
     void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+    void stopPreview();
+    void showMetrics(const Status &snapshot,bool live,bool idle,qint64 now);
     void toggle();
     void begin(const Options &options);
     void refresh();
@@ -41,6 +44,11 @@ private:
     std::shared_ptr<netdiag::Feed> feed_;
     std::unique_ptr<Worker> worker_;
     Status last_;
+    Timeline preview_;
+    netdiag::LocalLink link_;
+    quint64 ticket_=0;
+    QCheckBox *measure_;
+    QLabel *monitor_;
     Options approved_;
     bool reserved_=false;
     std::optional<Options> resume_;

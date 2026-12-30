@@ -63,11 +63,29 @@ void Tachometer::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor("#112430"));
+    QLinearGradient background(0,0,width(),height());
+    auto tint=accent;
+    tint.setAlpha(21);
+    background.setColorAt(0,tint);
+    background.setColorAt(1,QColor("#131b25"));
+    p.setBrush(background);
     p.drawRoundedRect(rect(),9,9);
     const auto current=currentRpm();
-    p.setPen(QColor("#e7f0f4"));
-    p.drawText(pad, labelHeight,title);
+    // Draw the two channels in their respective curve colours.
+    p.save();
+    p.translate(pad+10,labelHeight-5);
+    p.setPen(QPen(accent,1.4));
+    p.drawEllipse(QPointF{},10,10);
+    p.setBrush(accent);
+    p.setPen(Qt::NoPen);
+    for (int blade=0;blade<5;++blade) {
+        p.drawEllipse(QRectF(-1,-8,4,6));
+        p.rotate(72);
+    }
+    p.drawEllipse(QPointF{},2,2);
+    p.restore();
+    p.setPen(accent);
+    p.drawText(pad+30, labelHeight,title);
     const QRect heading(pad,6,width()-pad*2,labelHeight);
     auto f=font();
     f.setBold(true);

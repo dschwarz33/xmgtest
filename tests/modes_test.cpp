@@ -1,6 +1,8 @@
 #include "modes.hpp"
 #include <QCoreApplication>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <cassert>
 using namespace ktc;
@@ -12,7 +14,9 @@ int main(int argc,char **argv) {
     const auto base=defaults();
     assert(valid(base) && load()==base);
     auto c=base;
-    c.modes[Performance].programs={"render"};
+    assert(c.modes[Saving].power=="Energiesparen" && c.powers.value("Energiesparen").fedora=="power-saver");
+    c.modes[Saving].programs={"render"};
+    c.modes[Gamer].oasis=External{"saved:"+QString(32,'a'),"early",*preset("early")};
     c.modes[Balanced].programs={"music"};
     c.modes[Gamer].fan="Leise";
     c.modes[Gamer].wifi=QUuid::createUuid();
@@ -21,13 +25,23 @@ int main(int argc,char **argv) {
     c.modes[Gamer].power="Gaming";
     c.automatic=true;
     assert(choose(c,{})==Balanced);
-    assert(choose(c,{"render","music"})==Performance);
+    assert(choose(c,{"render","music"})==Balanced);
+    assert(choose(c,{"render"})==Saving);
     assert(choose(c,{"render","steam"})==Gamer);
     assert(choose(c,{apps::key("pathofexilesteam.exe")})==Gamer);
     assert(wanted(c).size()==4);
     assert(save(base,c) && load()==c);
     assert(!save(base,base));
     auto bad=c;
+    bad.modes[Gamer].oasis->target="saved";
+    assert(!valid(bad));
+    bad=c;
+    bad.modes[Gamer].oasis->preset="quiet";
+    assert(!valid(bad));
+    bad=c;
+    bad.modes[Gamer].oasis->curve.pump[0]=0;
+    assert(!valid(bad));
+    bad=c;
     bad.modes[Balanced].programs={"steam"};
     assert(!valid(bad));
     bad=c;
@@ -48,6 +62,25 @@ int main(int argc,char **argv) {
     assert(!load() && !save(base,c));
     assert(file.setPermissions(QFile::ReadOwner|QFile::WriteOwner));
     assert(load()==c);
+    assert(file.open(QIODevice::ReadOnly));
+    auto legacy=QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    legacy["schema"]=1;
+    QJsonArray oldModes;
+    for (const auto &value:legacy["modes"].toArray()) {
+        auto object=value.toObject();
+        object.remove("oasis");
+        if (oldModes.size()==Saving) object["energy"]="Performance";
+        oldModes.append(object);
+    }
+    legacy["modes"]=oldModes;
+    assert(file.open(QIODevice::WriteOnly));
+    file.write(QJsonDocument(legacy).toJson());
+    file.close();
+    auto migrated=c;
+    migrated.automatic=false;
+    migrated.modes[Gamer].oasis.reset();
+    assert(load()==migrated && save(migrated,c) && load()==c);
     assert(file.open(QIODevice::WriteOnly));
     file.write("{\"automatic\":true}");
     file.close();

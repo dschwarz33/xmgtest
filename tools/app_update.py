@@ -12,6 +12,8 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
+import http.client
 
 REPO = "https://github.com/dschwarz33/xmgtest.git"
 PREFIX = "refs/heads/release/v"
@@ -118,6 +120,49 @@ def check(cwd):
     return latest(run(["git", "ls-remote", "--refs", REPO, PREFIX + "*"], cwd, "checking"))
 
 
+# Bound the plain text release notes by source bytes, lines and read timeout.
+NOTES_BYTES = 64 * 1024
+NOTES_LINES = 40
+NOTES_SECONDS = 7
+
+
+def notes(source, tag, current):
+    result = []
+    active = False
+    for line in source.splitlines():
+        if line.startswith("## "):
+            name = line[3:].strip()
+            if not active and name != tag:
+                continue
+            if not VERSION.fullmatch(name) or not version(current) < version(name) <= version(tag):
+                break
+            active = True
+        if active and line.strip():
+            clean = "".join(c for c in line if c.isprintable()).replace("**", "").replace('`', '')
+            result.append(clean[:400])
+            if len(result) == NOTES_LINES:
+                break
+    return result
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def changelog(sha, tag, current):
+    if not COMMIT.fullmatch(sha) or version(tag) <= version(current):
+        return []
+    url = f"https://raw.githubusercontent.com/dschwarz33/xmgtest/{sha}/CHANGELOG.md"
+    try:
+        # Never pass credentials or follow a redirect from the fixed endpoint.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+        with opener.open(url, timeout=NOTES_SECONDS) as response:
+            return notes(response.read(NOTES_BYTES).decode("utf-8", "replace"), tag, current)
+    except (OSError, ValueError, http.client.HTTPException):
+        return []
+
+
 def verify(binary, expected, cwd):
     try:
         reply = json.loads(run([str(binary), "--version"], cwd, "verifying"))
@@ -156,7 +201,7 @@ def prepare(work, prefix, current, tag, sha):
     return staged
 
 
-def install(staged, prefix):
+def install(staged, prefix, validate=None):
     # Prepare each replacement and hard-link the old inode on its own
     # filesystem before replacing any target. Running executables remain valid.
     pending, applied = [], []
@@ -179,6 +224,8 @@ def install(staged, prefix):
         for folder, dest, backup in pending:
             os.replace(folder / "new", dest)
             applied.append((folder, dest, backup))
+        if validate:
+            validate()
     except BaseException:
         failed = False
         for folder, dest, backup in reversed(applied):
@@ -215,6 +262,8 @@ def main(args):
         if action == "check" and len(args) == 2:
             tag, sha = check(work)
             emit("candidate", version=tag, commit=sha)
+            for line in changelog(sha, tag, current):
+                emit("note", text=line, commit=sha)
             return
         if action != "prepare" or len(args) != 4 or os.geteuid() == 0:
             raise Failure("invalid")
@@ -236,7 +285,7 @@ def main(args):
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             verify(prefix / "bin/ktc", current, work)
             emit("installing")
-            install(staged, prefix)
+            install(staged, prefix, lambda: verify(prefix / "bin/ktc", tag, work))
             emit("installed", version=tag)
 
 

@@ -13,6 +13,7 @@ struct Observation {
     QString referenceRoute;
     // Private NetworkManager owner + ActiveConnection path, for verified Wi-Fi only.
     QString wifiConnection;
+    qint64 lastScanMs=-1;
 };
 
 class Passive final {

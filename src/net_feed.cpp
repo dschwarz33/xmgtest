@@ -36,6 +36,8 @@ struct Feed::State {
     bool overflow=false;
     // Also guarded by mutex. Never consume the recorder's publication queue.
     GatewayBatch gatewayBatch;
+    LocalLink link;
+    qint64 linkBootUs=-1;
     qint64 lastReplyUs=-1;
     // Cursor belongs solely to the sampling thread. The worker never reads it.
     Publication cursor;
@@ -90,6 +92,7 @@ struct Feed::State {
                     offset=boot-end;
                     std::lock_guard lock(mutex);
                     gate.observe({},-1);
+                    link={};
                     if (order) gate.authorize(*order,false,boot);
                     gate.finish(id);
                     continue;
@@ -107,8 +110,18 @@ struct Feed::State {
                 bool start=false;
                 {
                     std::lock_guard lock(mutex);
-                    gate.observe(usable?Preview{latest.gateway,epoch}:Preview{},boot-(end-now),
-                                 usable?latest.wifiConnection:QString{});
+                    linkBootUs=boot-(end-now);
+                    link={};
+                    if (usable) {
+                        const auto type=latest.data["type"].toString();
+                        link.wifi=type=="wifi";
+                        if (link.wifi) link.connection=latest.wifiConnection;
+                        else if (type=="ethernet") link.connection="lan/"+QString::number(epoch);
+                        link.epoch=epoch;
+                        link.gateway=!latest.gateway.isEmpty();
+                        link.lastScanMs=latest.lastScanMs;
+                    }
+                    gate.observe(usable?Preview{latest.gateway,epoch}:Preview{},linkBootUs,link.connection);
                     if (!gate.connectionMatches()) stop=true;
                     if (order) start=gate.authorize(*order,usable &&
                         (order->reference.isEmpty() || !latest.referenceRoute.isEmpty()),boot);
@@ -215,6 +228,13 @@ quint64 Feed::stop() {
     return id;
 }
 
+LocalLink Feed::localLink() const {
+    std::lock_guard lock(d->mutex);
+    const auto now=bootUs();
+    if (d->gate.phase()==Phase::Closed || d->linkBootUs<0 || now<d->linkBootUs ||
+        now-d->linkBootUs>limits::us(limits::lifetime)) return {};
+    return d->link;
+}
 quint64 Feed::startGateway(const QString &connection) {
     std::lock_guard lock(d->mutex);
     const auto id=d->gate.reserveGateway(connection,bootUs());

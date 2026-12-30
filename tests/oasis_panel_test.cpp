@@ -496,6 +496,31 @@ int main(int argc,char **argv) {
     qputenv("XDG_CONFIG_HOME",tmp.path().toUtf8());
     qputenv("XDG_STATE_HOME",tmp.path().toUtf8());
     QApplication app(argc,argv);
+    {
+        Fixture f;
+        const auto draft=f.panel.draft();
+        const oasis_curve::Curve quiet{oasis_curve::limits::quietFan,oasis_curve::limits::quietPump};
+        assert(f.panel.modeTarget()==target && !f.panel.startMode(target,quiet));
+        f.connectSaved(status(1));
+        assert(!f.panel.startMode(target,quiet) && !f.panel.modeOwned());
+        f.probe();
+        assert(!f.panel.startMode("saved:"+QString(32,'b'),quiet));
+        assert(f.panel.startMode(target,quiet) && f.panel.modeOwned());
+        assert(f.pending==QStringList({"oasis","watch",target}) && f.panel.draft()==quiet);
+        f.complete(status());
+        assert(f.panel.consoleStatus()["phase"]=="running");
+        f.panel.stopMode();
+        assert(!f.panel.modeOwned() && f.panel.draft()==draft && f.pending.isEmpty());
+        f.launch();
+        f.panel.stopMode();
+        assert(f.panel.consoleStatus()["phase"]=="running");
+        f.stop->click();
+        assert(f.panel.startMode(target,quiet));
+        f.panel.stopMode();
+        f.complete(status());
+        assert(f.panel.consoleStatus()["phase"]=="off" && !f.panel.modeOwned() && f.panel.draft()==draft);
+    }
+    QThreadPool::globalInstance()->waitForDone();
     consoleSnapshot();
     QThreadPool::globalInstance()->waitForDone();
     lighting();

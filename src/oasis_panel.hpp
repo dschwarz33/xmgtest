@@ -1,4 +1,5 @@
 #pragma once
+#include "oasis_curve.hpp"
 #include <QWidget>
 #include <QJsonObject>
 #include <functional>
@@ -22,6 +23,12 @@ public:
     void dispatched(const QStringList &request);
     void finished(const QStringList &request,const QJsonObject &reply);
     void updateSample(const QJsonObject &sample,bool allowCommands=true);
+    // Start only on the exact retained binding authorized by the selected mode.
+    [[nodiscard]] QString modeTarget() const;
+    [[nodiscard]] oasis_curve::Curve draft() const;
+    [[nodiscard]] bool startMode(const QString &target,const oasis_curve::Curve &curve);
+    [[nodiscard]] bool modeOwned() const;
+    void stopMode();
     void shutdown();
     // GUI thread only. Snapshot the panel's own observations without invoking the helper.
     [[nodiscard]] QJsonObject consoleStatus() const;

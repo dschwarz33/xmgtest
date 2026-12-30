@@ -257,6 +257,9 @@ public:
                 const auto strength = get(path,accessPoint,"Strength");
                 const auto frequency = get(path,accessPoint,"Frequency");
                 const auto rate = get(object,wireless,"Bitrate");
+                const auto lastScan=get(object,wireless,"LastScan");
+                if (lastScan.metaType().id()==QMetaType::LongLong && lastScan.toLongLong()>=0)
+                    r.lastScanMs=lastScan.toLongLong();
                 if (path != ap()) return;
                 r.ap = path;
                 if (strength.metaType().id() == QMetaType::UChar) r.signalPct = strength.toUInt();

@@ -1,4 +1,6 @@
 #include "gaming_page.hpp"
+#include "sampleclock.hpp"
+#include <QLabel>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -27,9 +29,18 @@ namespace ktc::netdiag {
 struct Feed::State {};
 Feed::Feed()=default;
 Feed::~Feed()=default;
-quint64 Feed::startGateway(const QString &) {std::abort();}
-GatewayBatch Feed::takeGateway(quint64) {std::abort();}
-void Feed::stopGateway(quint64) {std::abort();}
+bool monitoring=false;
+LocalLink Feed::localLink() const {return {"local",1,true,true,0};}
+quint64 Feed::startGateway(const QString &name) {
+    assert(!monitoring && name=="local");
+    monitoring=true;
+    return 17;
+}
+GatewayBatch Feed::takeGateway(quint64 id) {
+    assert(id==17 && monitoring);
+    return {true,true,false,{{sample_clock::bootMs(),6.5}}};
+}
+void Feed::stopGateway(quint64 id) {assert(id==17 && monitoring);monitoring=false;}
 }
 namespace ktc::gaming {
 struct Network::State {QUuid profile;};
@@ -95,6 +106,20 @@ int main(int argc,char **argv) {
     auto feed=std::make_shared<ktc::netdiag::Feed>();
     QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"KeyTempControl","desktop");
     assert(prefs.fileName().startsWith(tmp.path()+"/") && Log::path().startsWith(tmp.path()+"/"));
+    {
+        Page page(feed);
+        page.show();
+        auto *measure=control<QCheckBox>(page,"liveRouter");
+        assert(measure->isVisible() && !measure->isChecked());
+        measure->click();
+        waitFor([&]{
+            for (auto *l:page.findChildren<QLabel *>()) if (l->text()=="6.5 ms") return true;
+            return false;
+        });
+        assert(ktc::netdiag::monitoring && !reads);
+        page.hide();
+        assert(!ktc::netdiag::monitoring && !reads && page.settled());
+    }
     prefs.setValue(key,QByteArray(R"({"enabled":true,"game":"bad","probe":0,"guard":false})"));
     prefs.sync();
     {

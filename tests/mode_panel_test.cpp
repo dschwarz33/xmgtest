@@ -26,6 +26,7 @@ namespace ktc::netdiag {
 struct Feed::State {};
 Feed::Feed()=default;
 Feed::~Feed()=default;
+LocalLink Feed::localLink() const {return {};}
 quint64 Feed::startGateway(const QString &) {std::abort();}
 GatewayBatch Feed::takeGateway(quint64) {std::abort();}
 void Feed::stopGateway(quint64) {std::abort();}
@@ -85,10 +86,20 @@ int main(int argc,char **argv) {
     energy.findChild<QPushButton *>("openPowerDiagnostics")->click();
     energy.push({});
     assert(routed && energy.diagnostics()->findChild<QLabel *>("notice")->text().contains("NVIDIA Leistungsgrenze"));
-    ModePanel panel(&energy,&cooling,&network,true);
+    OasisPanel device(nullptr,{{}, {}, {}, {}});
+    const QStringList lookup{"oasis","saved"};
+    const QString id(32,'b');
+    device.dispatched(lookup);
+    device.finished(lookup,{{"action","saved"},{"ok",true},{"saved",true},{"id",id},
+                            {"model","LCT22002"},{"label","LCT22002 · …:AB:CD"}});
+    assert(device.modeTarget()=="saved:"+id);
+    ModePanel panel(&energy,&cooling,&network,true,&device);
     panel.show();
     panel.start();
     assert(!panel.reserved() && !panel.automatic());
+    auto *fallback=panel.findChild<QComboBox *>("modeFallback");
+    assert(fallback->itemData(0).toInt()==modes::Gamer && fallback->currentData().toInt()==modes::Balanced &&
+           fallback->itemData(2).toInt()==modes::Saving);
     bool saved=false;
     modes::editPower(&panel,[&]{saved=true;});
     auto *power=QApplication::activeModalWidget();
@@ -102,6 +113,9 @@ int main(int argc,char **argv) {
     panel.findChild<QPushButton *>("editMode2")->click();
     auto *dialog=QApplication::activeModalWidget();
     assert(dialog);
+    auto *oasis=dialog->findChild<QComboBox *>("modeOasis");
+    assert(oasis && oasis->count()==5 && oasis->currentIndex()==0);
+    oasis->setCurrentIndex(oasis->findData("quiet"));
     dialog->findChild<QComboBox *>("modePower")->setCurrentText("Work");
     auto *wifi=dialog->findChild<QComboBox *>("modeWifi");
     waitFor([&]{return wifi->count()==2;});
@@ -114,9 +128,15 @@ int main(int argc,char **argv) {
         auto *item=apps->item(i);
         item->setCheckState(item->text()=="mode_panel_test"?Qt::Checked:Qt::Unchecked);
     }
+    auto *selected=dialog->findChild<QCheckBox *>("modeSelectedOnly");
+    selected->click();
+    for (int i=0;i<apps->count();++i)
+        assert(apps->item(i)->isHidden()==(apps->item(i)->text()!="mode_panel_test"));
     save(dialog)->click();
     auto config=modes::load();
     assert(config && config->modes[modes::Gamer].power=="Work");
+    const auto &external=config->modes[modes::Gamer].oasis;
+    assert(external && external->target==device.modeTarget() && external->curve==*modes::preset("quiet"));
     assert(config->modes[modes::Gamer].programs==QStringList{"mode_panel_test"});
     assert(!config->modes[modes::Gamer].network && config->modes[modes::Gamer].wifi.isNull());
     auto *standard=panel.findChild<QPushButton *>("selectMode0");
@@ -146,6 +166,8 @@ int main(int argc,char **argv) {
     answer(automatic,QMessageBox::Yes);
     waitFor([&]{return panel.activeName()=="Gamer";});
     assert(panel.automatic() && modes::load()->automatic && !standard->isEnabled());
+    assert(panel.findChild<QLabel *>("modeTrigger")->text().contains("mode_panel_test"));
+    assert(!device.modeOwned());
     automatic->click();
     waitFor([&]{return !panel.reserved();});
     assert(!energy.ruleActive() && !modes::load()->automatic);

@@ -45,6 +45,8 @@ Observation Passive::poll(qint64 now,bool,const QString &address) {
     if (connected) {
         o.gateway=gateway;
         o.identity="link";
+        o.data["type"]="wifi";
+        o.lastScanMs=42;
         o.wifiConnection="verified";
         if (!address.isEmpty()) o.referenceRoute=otherRoute?"second":"first";
     }
@@ -153,6 +155,8 @@ int main(int argc,char **argv) {
     Feed extra;
     quint64 claim=0;
     waitUntil([&]{return (claim=extra.startGateway("verified"))!=0;});
+    const auto link=extra.localLink();
+    assert(link.wifi && link.gateway && link.epoch && link.connection=="verified" && link.lastScanMs==42);
     assert(!extra.startGateway("verified") && !extra.startGateway("unrelated"));
     waitUntil([&]{
         const auto batch=extra.takeGateway(claim);

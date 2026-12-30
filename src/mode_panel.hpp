@@ -9,11 +9,12 @@ class QComboBox;
 class QPushButton;
 namespace ktc {
 class EnergyPage;
+class OasisPanel;
 class CurvePage;
 namespace gaming {class Page;}
 class ModePanel final:public QWidget {
 public:
-    ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network,bool local);
+    ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network,bool local,OasisPanel *oasis=nullptr);
     void start();
     [[nodiscard]] bool reserved() const {return reserved_;}
     [[nodiscard]] bool automatic() const {return reserved_ && config_.automatic && !failed_;}
@@ -26,7 +27,7 @@ private:
     // but still drains the worker and any confirmed GPU assignment.
     enum class State { Idle, Releasing, Preparing, Starting, Running };
     struct Tile {
-        QLabel *energy,*fans,*wifi,*apps;
+        QLabel *energy,*fans,*external,*wifi,*apps;
         QPushButton *use,*edit;
     };
     void showEvent(QShowEvent *) override;
@@ -46,12 +47,13 @@ private:
     EnergyPage *energy_;
     CurvePage *cooling_;
     gaming::Page *network_;
+    OasisPanel *oasis_;
     const bool local_;
     bool valid_=false,reserved_=false,closing_=false,failed_=false,scanning_=false,confirming_=false;
     State state_=State::Idle;
     modes::Config config_;
     std::array<Tile,modes::Count> tiles_{};
-    QLabel *status_;
+    QLabel *status_,*trigger_;
     QPushButton *automatic_,*legacy_;
     QComboBox *fallback_;
     QTimer tick_;

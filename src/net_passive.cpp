@@ -100,6 +100,7 @@ Observation History::update(Frame current, bool reset) {
     if (!radio.connection.isEmpty()) data["source"] = "rtnetlink+NetworkManager";
     if (dev.type == Type::wifi && !radio.ap.isEmpty()) {
         out.wifiConnection = radio.connection;
+        out.lastScanMs = radio.lastScanMs;
         if (radio.signalPct && *radio.signalPct <= maxQualityPct)
             data["strength_pct"] = qint64(*radio.signalPct);
         if (radio.frequencyMHz && *radio.frequencyMHz)

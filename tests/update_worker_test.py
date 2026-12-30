@@ -20,6 +20,15 @@ class Releases(unittest.TestCase):
         with self.assertRaisesRegex(update.Failure, "empty"):
             update.latest("xyz\t" + update.PREFIX + "2.4.0")
 
+    def test_changelog(self):
+        source = "# History\n## 0.30.0\nFuture\n## 0.29.0\n- **New**\n## 0.28.0\n- More\n## 0.27.0\n- Old"
+        self.assertEqual(update.notes(source, "0.29.0", "0.27.0"),
+                         ["## 0.29.0", "- New", "## 0.28.0", "- More"])
+        self.assertEqual(update.notes(source, "0.31.0", "0.27.0"), [])
+        self.assertEqual(update.changelog("x", "0.29.0", "0.27.0"), [])
+        self.assertEqual(update.changelog("a"*40, "0.27.0", "0.27.0"), [])
+        self.assertEqual(len(update.notes("## 0.29.0\n" + "- A\n"*200, "0.29.0", "0.27.0")), update.NOTES_LINES)
+
     def test_preflight(self):
         with patch.object(update, "check", return_value=("1.0.0", "b"*40)):
             for v in ("0.9.9", "0.9.8"):
@@ -69,6 +78,13 @@ class Installation(unittest.TestCase):
         with patch("os.replace", side_effect=fail_gui):
             with self.assertRaisesRegex(OSError, "disk full"):
                 update.install(self.new, self.old)
+        self.verify("prefix")
+
+    def test_verify_rollback(self):
+        def fail():
+            raise update.Failure("mismatch")
+        with self.assertRaisesRegex(update.Failure, "mismatch"):
+            update.install(self.new, self.old, fail)
         self.verify("prefix")
 
     def test_incomplete(self):

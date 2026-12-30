@@ -1,17 +1,28 @@
 #pragma once
 #include "appprofiles.hpp"
+#include "oasis_curve.hpp"
 #include <QMap>
 #include <QUuid>
 
 namespace ktc::modes {
-// Stable indices on disk and in the overview. Higher indices win a tie.
-enum Kind { Balanced, Performance, Gamer, Count };
+// Preserve disk indices across layout changes. Visual order also decides ties.
+enum Kind { Balanced, Saving, Gamer, Count };
+inline constexpr std::array order{Gamer,Balanced,Saving};
 // Per-mode process limit, matching the existing application rule budget.
 inline constexpr int maxPrograms=apps::maxRules;
 // Upper bound in bytes for profiles, curves, approvals and executable names.
 inline constexpr int maxBytes=128*1024;
 // A new layout of the persisted approvals requires an explicit migration.
-inline constexpr int schema=1;
+inline constexpr int schema=2;
+struct External {
+    QString target,preset;
+    oasis_curve::Curve curve;
+    bool operator==(const External &) const=default;
+};
+// Presets are identified by locale-independent keys. A custom curve is a
+// frozen copy, never an indirect authorization for future edits.
+[[nodiscard]] std::optional<oasis_curve::Curve> preset(const QString &key);
+[[nodiscard]] QString externalLabel(const QString &key);
 struct Power {
     QString fedora;
     // Empty values follow the Fedora mapping. Named TuneD choices pin it.
@@ -24,6 +35,7 @@ struct Mode {
     QStringList programs;
     bool network=false,switchWifi=false,probe=true,guard=false;
     QUuid wifi;
+    std::optional<External> oasis{};
     bool operator==(const Mode &) const=default;
 };
 struct Config {

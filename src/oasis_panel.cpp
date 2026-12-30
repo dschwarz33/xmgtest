@@ -144,6 +144,8 @@ class OasisPanel::State final {
     std::optional<int> flow;
     QTimer selectionExpiry,readingExpiry,sensorExpiry;
     oasis_curve::Controller controller;
+    friend class OasisPanel;
+    bool modeOwned=false;
     oasis_curve::Curve approved;
     QTabWidget *tabs=new QTabWidget;
     QComboBox *devices=new QComboBox;
@@ -708,6 +710,10 @@ void OasisPanel::State::halt(Level level,const QString &why) {
     if (phase!=Phase::Starting && phase!=Phase::Running && phase!=Phase::Confirming) return;
     phase=flight.isEmpty()?Phase::Off:Phase::Stopping;
     controller.reset();
+    if (modeOwned) {
+        modeOwned=false;
+        editor->setOverlay({});
+    }
     mark(level,why+" "+(phase==Phase::Stopping?
         ui::tr("Der laufende Auftrag kann noch wirken. Keine Folgeaufträge.","The pending command can still take effect. No follow-up requests."):
         ui::tr("Automatik aus. Letzte Vorgaben können aktiv bleiben.","Automation off. Last targets may remain active.")));
@@ -1018,6 +1024,43 @@ void OasisPanel::ready(bool available,bool reloadable) {d->availability(availabl
 void OasisPanel::dispatched(const QStringList &args) {d->dispatched(args);}
 void OasisPanel::finished(const QStringList &args,const QJsonObject &reply) {d->finished(args,reply);}
 void OasisPanel::updateSample(const QJsonObject &sample,bool allowCommands) {d->update(sample,allowCommands);}
+QString OasisPanel::modeTarget() const {
+    return d->loaded && d->device.bound() && d->phase!=State::Phase::Closed ? d->device.target : QString{};
+}
+oasis_curve::Curve OasisPanel::draft() const {return d->editor->curve();}
+bool OasisPanel::modeOwned() const {return d->modeOwned;}
+bool OasisPanel::startMode(const QString &target,const oasis_curve::Curve &curve) {
+    using Phase=State::Phase;
+    // Never initiate a connection or the code-1 pump startup from an app rule.
+    // The existing controller owns flow validation and every subsequent write.
+    if (!d->ready() || !d->flight.isEmpty() || !d->canStart() || !oasis_curve::valid(curve) ||
+        target.isEmpty() || modeTarget()!=target) return false;
+    d->phase=Phase::Confirming;
+    if (!d->host.reserve({"oasis","watch",target})) {
+        d->phase=Phase::Off;
+        d->refresh();
+        return false;
+    }
+    if (d->phase!=Phase::Confirming || !d->canStart() || modeTarget()!=target) {
+        if (d->phase==Phase::Confirming) d->phase=Phase::Off;
+        d->host.release();
+        return false;
+    }
+    d->approved=curve;
+    d->modeOwned=true;
+    d->phase=Phase::Starting;
+    d->controller.reset();
+    d->editor->setLocked(true);
+    d->editor->setOverlay(curve);
+    d->refresh();
+    d->host.dispatch();
+    return true;
+}
+void OasisPanel::stopMode() {
+    if (!d->modeOwned) return;
+    d->halt(Level::Info,ui::tr("Modus beendet.","Mode ended."));
+    d->refresh();
+}
 void OasisPanel::shutdown() {d->shutdown();}
 QJsonObject OasisPanel::consoleStatus() const {return d->consoleStatus();}
 QLabel *OasisPanel::feedback() const {return d->note;}

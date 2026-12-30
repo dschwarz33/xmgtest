@@ -179,7 +179,6 @@ Control::Control(QWidget *parent, const QString &cliPath)
     });
     submit({"oasis","saved"});
 }
-QWidget *Control::oasisPage() const {return external;}
 QJsonObject Control::oasisState() const {return external->consoleStatus();}
 bool Control::busy() const {return !pending.isEmpty();}
 void Control::shutdown() {

@@ -20,20 +20,26 @@ Die CPU-Werte beziehen sich auf alle online verfügbaren logischen CPUs. Gemeins
 
 ## Gamer Modus
 
-**Übersicht** bietet drei Kacheln für **Ausgeglichen**, **Performance** und **Gamer**. Alle Einstellungen gelten für das lokale Benutzerkonto. **Einrichten** öffnet die Auswahl für Energie, Lüfter, Netzwerk und Anwendungen. **Speichern** ändert das Profil. Mit **Aktivieren** prüfst du die vorgesehenen Aktionen und gibst sie frei. **Modus beenden** gibt temporäre Anforderungen zurück.
+**Übersicht** bietet drei Kacheln für **Gamer**, **Ausgeglichen** und **Energiesparen**. Alle Einstellungen gelten für das lokale Benutzerkonto. **Einrichten** öffnet die Auswahl für Energie, Notebook-Lüfter, OASIS, Netzwerk und Anwendungen. **Speichern** ändert das Profil. Mit **Aktivieren** prüfst du die vorgesehenen Aktionen und gibst sie frei. **Modus beenden** gibt temporäre Anforderungen zurück.
 
-Für eine automatische Auswahl zuerst die Anwendungen in den Kacheln markieren. Die Suche findet eigene laufende Programme. Für ein gerade geschlossenes Spiel den genauen Dateinamen eintragen und **Hinzufügen** wählen. Eine Anwendung kann jeweils einen Modus auslösen. Wenn du sie einer anderen Kachel zuweist, wechselt die Zuordnung beim Speichern.
+Für eine automatische Auswahl zuerst die Anwendungen in den Kacheln markieren. Die Liste zeigt zugeordnete Programme oben und ergänzt die laufenden Programme des eigenen Kontos. **Nur ausgewählte** blendet alle anderen aus. Die Zahl in Klammern gibt an, wie viele Programme markiert sind. Für ein gerade geschlossenes Spiel den genauen Dateinamen eintragen und **Hinzufügen** wählen. Eine Anwendung kann jeweils einen Modus auslösen. Wenn du sie einer anderen Kachel zuweist, wechselt die Zuordnung beim Speichern.
 
-**Ohne Treffer** legt den Standard fest. Voreingestellt ist Ausgeglichen. Bei mehreren Treffern hat Gamer Vorrang vor Performance und anschließend Ausgeglichen. Die App prüft die Prozessliste alle drei Sekunden. Für die Rückkehr zum Standard wartet sie einen zweiten Durchlauf ab. Steam und `PathOfExileSteam.exe` sind Beispiele im Gamer-Modus. Soll nur das Spiel zählen, entferne das Häkchen bei Steam.
+**Ohne Treffer** legt den Standard fest. Voreingestellt ist Ausgeglichen. Bei mehreren Treffern gilt die Reihenfolge der Kacheln von links nach rechts. Die Übersicht zeigt die auslösende App an. Die App prüft die Prozessliste alle drei Sekunden. Für die Rückkehr zum Standard wartet sie einen zweiten Durchlauf ab. Steam und `PathOfExileSteam.exe` sind Beispiele im Gamer-Modus. Soll nur das Spiel zählen, entferne das Häkchen bei Steam.
 
 **Automatik einschalten** zeigt alle drei Profile zur Bestätigung. Sie kann ab dem nächsten Programmstart auch im Infobereich aktiv werden. Zum Bearbeiten zuerst die Automatik ausschalten. Bei ausbleibender Bestätigung einer Übernahme den Status in der Übersicht prüfen. Die lokale Profildatei ist `~/.config/KeyTempControl/modes.json`. Bisherige Anwendungsprofile bleiben erhalten und sind über **Bisherige Profile** erreichbar, sofern vorhanden.
 
+Beim Wechsel von 0.26.0 wird aus der Kachel Performance die Kachel Energiesparen. Das bisherige Standardprofil der Kachel wechselt zu Energiesparen. Eigene Profilzuweisungen und die Performance-Vorlage im Energie-Editor bleiben erhalten. Wenn das neue Standardprofil oder die neue Priorität eine bestehende Automatik verändern könnte, schalte sie nach der Prüfung erneut ein.
+
+**OASIS-Kühlprofil** bietet bei zugeordnetem Gerät Ausgeglichen, Leise, Früh kühlen und eine Kopie der eigenen Kurven aus dem OASIS-Editor an. Die Kopie bleibt bei späteren Änderungen am Entwurf unverändert. **Unverändert** überlässt eine manuell gestartete Regelung dem OASIS-Reiter. Die Bestätigung zum Aktivieren zeigt Gerät und Kurvenwerte. Die Freigabe zur Automatik gilt auch nach einem Neustart.
+
+Ein Modus startet die OASIS-Kurve nur bei passender Zuordnung, bestehender Verbindung, bestätigtem normalen Durchfluss und frischen CPU- und GPU-Temperaturen. Die Steuerung prüft den Durchfluss vor dem ersten Stellbefehl erneut. Bei fehlender Freigabe oder fehlenden Messwerten kann der übrige Modus mit inaktiver OASIS-Kurve laufen. Ein Wechsel beendet nur die vom Modus übernommene Regelung. Die letzten Vorgaben können am Gerät aktiv bleiben. Den manuellen Pumpenstart bietet ausschließlich der OASIS-Reiter an.
+
 ### Kühlung
 
-1. **Gamer Modus → Kühlung → Programm** öffnet die Vorschau. Die Drehzahlverläufe stehen darüber. Wähle eine Vorlage oder ein gespeichertes Kühlprofil und dann Lüfter 1 oder 2.
+1. **Gamer Modus → Kühlung** zeigt die Vorschau direkt, auch wenn das Mainboard regelt. Die Drehzahlverläufe stehen darunter. Wähle eine Vorlage oder ein gespeichertes Kühlprofil und dann Lüfter 1 oder 2.
 2. Ziehe die markierten Punkte senkrecht. Mindestwerte und Nachbarpunkte begrenzen die Bewegung. Bei 85 °C bleiben beide Lüfter auf 100 %. **Rückgängig** nimmt einen ganzen Ziehvorgang zurück.
 3. Gib einen Namen ein und wähle **Kühlprofil speichern**. Das Profil steht jetzt in den drei Kacheln zur Auswahl. **Als Basis übernehmen** bleibt die getrennte Auswahl für Konsole und Anmeldefreigabe.
-4. Erst **Steuerung starten …** mit Bestätigung oder ein ausdrücklich freigegebener Modus mit Kühlprofil übernimmt die Lüfter. **Mainboard** fordert die Rückgabe an. Auf die Rückmeldung der Steuerung achten.
+4. Erst **Programm starten …** mit Bestätigung oder ein ausdrücklich freigegebener Modus mit Kühlprofil übernimmt die Lüfter. **Mainboard** fordert die Rückgabe an. Auf die Rückmeldung der Steuerung achten.
 
 ### Energie
 
@@ -47,15 +53,19 @@ Unter **Energie → XMG-Energieprofile** speicherst du einen Namen, das Fedora-P
 
 **Aktuelles WLAN beibehalten** überwacht die bestehende Verbindung. Ein- und Ausschalten senden dabei keinen Profilwechsel an NetworkManager. Das gilt auch für bisherige Freigaben aus 0.25.0. Nur die ausdrückliche Auswahl eines anderen gespeicherten Profils erlaubt einen Wechsel, der die Verbindung unterbrechen kann. Die Router-Messung und die optionale Scanregel sind getrennte Einstellungen. Der Netzwerk-Reiter zeigt Latenz, WLAN-Scans, Spitzen und Ereignisse.
 
+**Router live messen** startet bei geöffnetem Reiter eine eigene Messung zum lokalen Router, auch wenn die Automatik auf ein Spiel wartet. Sobald du den Reiter verlässt oder das Spielprofil übernimmt, endet diese Messung. Beim Wiederöffnen beginnt ein neuer Zeitraum. Ein Strich bedeutet, dass noch keine verwertbare Antwort oder Scanmeldung vorliegt. Null bedeutet, dass seit Messbeginn kein entsprechendes Ereignis beobachtet wurde. „Nahe am Scanende“ zählt Latenzspitzen bis zu einer Sekunde vor oder nach einem beobachteten Scanende.
+
 ## Update
 
 ![Updatebereich mit App-Prüfung und Link zur Fedora-Verwaltung](Update.png)
 
 **Jetzt prüfen** liest die freigegebenen Versionszweige von [dschwarz33/xmgtest](https://github.com/dschwarz33/xmgtest). Optional prüft die App bei jedem regulären Start. Die Option ist anfangs ausgeschaltet. Die Prüfung benötigt Git, Python 3 und eine Internetverbindung. Sie sendet keine Messdaten oder Prozesslisten.
 
-1. Bei einer neueren Version **Update vorbereiten** wählen und die Quelle prüfen. In den Details steht der vollständige Commit. Den Build nur bei Vertrauen in diese Quelle bestätigen. Die App führt die Projektdateien mit deinen Benutzerrechten aus. Dafür gelten dieselben [Voraussetzungen wie beim ersten Build](../README.md).
-2. Die App lädt den bestätigten Stand, baut ihn in einem privaten temporären Verzeichnis und prüft die Version der neuen Konsole. Die Anzeige nennt Phase, Baufortschritt, verstrichene Zeit und Alter der letzten Meldung. **Abbrechen** verwirft die Vorbereitung.
-3. **Beenden und installieren** durchläuft das normale Beenden mit den Rückfragen zu offenen Daten. Bei einer unbestätigten Rückgabe der Steuerung unterbleibt die Installation. Anschließend die App neu öffnen. Einfaches Verbergen im Infobereich startet keine Installation.
+1. Bei einer neueren Version stehen die Änderungen unter der Schaltfläche **Update installieren**. Prüfe Quelle und Version. In den Details steht der vollständige Commit. Den Build nur bei Vertrauen in diese Quelle bestätigen. Die App führt die Projektdateien mit deinen Benutzerrechten aus. Dafür gelten dieselben [Voraussetzungen wie beim ersten Build](../README.md).
+2. Nach **Ja, installieren** lädt das Updater-Fenster den bestätigten Stand, kompiliert ihn in einem privaten temporären Verzeichnis und prüft die Version der neuen Konsole. Die Anzeige nennt Phase, Baufortschritt, verstrichene Zeit und Alter der letzten Meldung. **Abbrechen** verwirft die Vorbereitung.
+3. Der Updater wartet auf laufende Vorgänge. Beim Beenden bleiben Rückfragen zu offenen Daten erhalten. Eine unbestätigte Rückgabe der Steuerung verhindert die Installation. Bei erfolgreicher Rückgabe ersetzt der Updater die Dateien, prüft die installierte Version und öffnet die App wieder.
+
+**Wechsel von 0.25.0 oder 0.26.0** läuft noch mit der bisherigen Bedienung über **Update vorbereiten** und **Beenden und installieren**. Öffne XMG Thermik danach erneut. Der automatische Ablauf ist ab der installierten 0.27.0 verfügbar.
 
 Der Updater unterstützt die Benutzerinstallation unter `~/.local`. Er ersetzt die drei Programme, den Menüeintrag, das Symbol und die Dienstdatei. Benutzereinstellungen und Kernelmodule bleiben erhalten. Die Version der installierten Konsole muss vor und nach der Vorbereitung zur laufenden App passen. Bei einem Fehler beim Ersetzen versucht der Helfer, die vorherigen Dateien wiederherzustellen. Ein Stromausfall kann eine manuelle Neuinstallation erfordern.
 

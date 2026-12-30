@@ -22,6 +22,14 @@ struct GatewayBatch {
     bool dropped = false;
     QList<GatewayReply> replies;
 };
+// Fresh, private metadata for the visible network page. No probe or scan is
+// started by the getter. A changed route invalidates the previous ticket.
+struct LocalLink {
+    QString connection;
+    quint64 epoch=0;
+    bool wifi=false,gateway=false;
+    qint64 lastScanMs=-1;
+};
 class Feed final {
 public:
     Feed();
@@ -31,7 +39,8 @@ public:
     [[nodiscard]] quint64 stop();
     // A gaming client can reserve an idle local probe, never take over an
     // existing test. A manual stop supersedes its ticket permanently.
-    [[nodiscard]] quint64 startGateway(const QString &wifiConnection);
+    [[nodiscard]] LocalLink localLink() const;
+    [[nodiscard]] quint64 startGateway(const QString &connection);
     [[nodiscard]] GatewayBatch takeGateway(quint64 ticket);
     void stopGateway(quint64 ticket);
     void shutdown();

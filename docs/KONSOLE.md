@@ -1,6 +1,6 @@
 # XMG Thermik über die lokale Konsole bedienen
 
-Stand 0.26.0. Die Konsole verwendet die laufende App oder den Sitzungsdienst desselben Linux-Benutzers. Sie öffnet keinen Netzwerkport, startet keinen weiteren Sensorleser und schreibt beim Beobachten keine Messdatei. Die interaktive Eingabe kennt nur die Befehle in diesem Dokument. Sie führt keine Betriebssystembefehle aus.
+Stand 0.27.0. Die Konsole verwendet die laufende App oder den Sitzungsdienst desselben Linux-Benutzers. Sie öffnet keinen Netzwerkport, startet keinen weiteren Sensorleser und schreibt beim Beobachten keine Messdatei. Die interaktive Eingabe kennt nur die Befehle in diesem Dokument. Sie führt keine Betriebssystembefehle aus.
 
 ## Schnellstart
 
@@ -14,7 +14,7 @@ Stand 0.26.0. Die Konsole verwendet die laufende App oder den Sitzungsdienst des
 `ktc console shell` öffnet die interaktive Konsole. Dort nur den Teil nach `console` eingeben, etwa `read` oder `watch 10 --stream`. `exit` oder Strg+D beendet die Konsole. Die App läuft weiter. Strg+C bricht eine laufende Beobachtung ab. Für Skripte und Codex eignet sich der direkte Aufruf mit Versionsprüfung.
 
 ```bash
-~/.local/bin/ktc --require-version 1 0.26.0 console watch 60 --stream
+~/.local/bin/ktc --require-version 1 0.27.0 console watch 60 --stream
 ```
 
 Eine Antwort besteht aus einer JSON-Zeile. Bei `--stream` kommt zuerst je eine Zeile pro neuem Messpunkt, danach die Zusammenfassung. Prüfe Exitcode, `api`, `version`, `command` und `ok`. Bei Einzelaufrufen bedeutet 0 Erfolg, 1 Fehler und 2 ungültige Eingabe. Die interaktive Konsole liefert 1, wenn eine Zeile fehlschlug. Leere Zeilen werden übersprungen. Eine Eingabe darf höchstens 512 Byte umfassen. Argumente mit Leerzeichen, Variablen, Verkettungen und Umleitungen werden in der Konsole nicht interpretiert.
@@ -50,9 +50,9 @@ Alle Angaben in Großbuchstaben sind Platzhalter. Jeder Steuerbefehl erfordert e
 ### Rückblick nach einem Ruckler
 
 ```bash
-~/.local/bin/ktc --require-version 1 0.26.0 console history 300 --summary
-~/.local/bin/ktc --require-version 1 0.26.0 console events 60
-~/.local/bin/ktc --require-version 1 0.26.0 console history 30
+~/.local/bin/ktc --require-version 1 0.27.0 console history 300 --summary
+~/.local/bin/ktc --require-version 1 0.27.0 console events 60
+~/.local/bin/ktc --require-version 1 0.27.0 console history 30
 ```
 
 `history` blickt ab der jüngsten frischen Messung bis zu fünf Minuten zurück. Der Ring läuft mit der Oberfläche, bei minimiertem Fenster und im Sitzungsdienst. Weder eine vorher gestartete manuelle Aufnahme noch eine Datei ist nötig. Eine beendete Sitzung lässt sich damit nicht wiederherstellen. Nach dem Aufwachen beginnt ein neuer Messabschnitt, sobald der Sammler die Unterbrechung erkennt.
@@ -149,6 +149,7 @@ Beispiel für die Kühlleistung auf dem Bildschirm des Benutzers, `ktc console s
 `ktc console status` liest den vorhandenen Zustand der Oberfläche. Die Abfrage löst weder WLAN-Suche noch Bluetooth-Verbindung aus.
 
 * `app.gaming` enthält `mode` (off, automatic, manual), `phase` und `fresh`. Entscheidend sind `profile_confirmed` für das aktive Ziel und `profile_owned` für einen eigenen Wechsel. `guard_requested` und `guard_ready` bezeichnen Anforderung und lokale Bereitschaft der Scanregel. Sie belegen keine vollständige Funksperre. `probing`, `router_ms`, `scans`, `spikes` und `nearby` beschreiben die laufende Beobachtung. `uncertain` fordert die Prüfung des aktiven Profils. Es werden keine WLAN-Namen oder Adressen ausgegeben.
+* Die zusätzliche Messung **Router live messen** bleibt auf die sichtbare Netzwerkseite beschränkt. `app.gaming` beschreibt weiterhin den Spielmodus. Während er auf ein Spiel wartet, können seine Messwerte daher leer bleiben.
 * `app.oasis.auto_connect` meldet die Freigabe für diese Gerätezuordnung. `connecting` zeigt einen laufenden Versuch, `connected` die zuletzt bestätigte Verbindung und `auto_paused` einen blockierten automatischen Wiederanlauf. `curve_ready` erfordert normalen Durchfluss, aktuelle Sensoren und einen freien Helfer. Fehlende Messwerte bleiben `null`.
 
 ## OASIS und vorhandene Gerätebefehle

@@ -23,6 +23,7 @@ struct Route {
 struct Radio {
     QString connection, ap;
     std::optional<unsigned> signalPct, frequencyMHz, bitrateKbit;
+    qint64 lastScanMs=-1;
 };
 struct Frame {
     std::map<unsigned, Device> devices;

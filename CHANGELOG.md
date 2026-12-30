@@ -1,5 +1,13 @@
 # Versionsverlauf
 
+## 0.27.0
+
+- **Update** zeigt die Änderungen zur angebotenen Version. Nach einer Bestätigung übernimmt ein eigenes Fenster Download, Kompilierung, Installation und Neustart.
+- **Gamer Modus** ordnet die Kacheln von links nach rechts als Gamer, Ausgeglichen und Energiesparen an. Die App-Auswahl lässt sich filtern. Die Übersicht zeigt, welche Anwendung den Modus auslöst.
+- **OASIS** lässt sich je Modus mit einer eigenen Lüfter- und Pumpenkurve verknüpfen. Dafür müssen das zugeordnete Gerät verbunden und der Durchfluss bestätigt sein.
+- **Kühlung** zeigt das Koordinatensystem und beide Lüfterkurven sofort. Wähle einen Lüfter und ziehe die Punkte auf die gewünschte Höhe.
+- **Netzwerk** kann den lokalen Router schon vor dem Spielstart messen. Die Anzeige erklärt, wenn Antworten oder WLAN-Scans fehlen.
+
 ## 0.26.0
 
 - **Prozesse** bietet per Rechtsklick das Beenden einzelner Prozesse oder ganzer Gruppen und das Kopieren der PIDs. Vor dem Beenden erscheint eine Rückfrage.

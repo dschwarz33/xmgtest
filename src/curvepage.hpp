@@ -113,9 +113,6 @@ private:
     QLabel *status,*limits,*live,*first,*second,*editMessage;
     QWidget *editor;
     CurvePlot *plot;
-    QWidget *chart;
     QComboBox *profiles;
-    QPushButton *preview;
-    bool expanded=false;
 };
 }

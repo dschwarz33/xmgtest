@@ -1,6 +1,9 @@
 #include "center_shell.hpp"
 #include "center_art.hpp"
 #include "home_view.hpp"
+#include <QDir>
+#include <QFile>
+#include <unistd.h>
 #include "readchannel.hpp"
 #include "quality.hpp"
 #include "monitor.hpp"
@@ -181,6 +184,7 @@ class Dashboard final:public QMainWindow {
     detail::LiveFreshness freshness;
     QTimer liveExpiry;
 public:
+    bool restartAfterUpdate=false;
     explicit Dashboard(bool login,bool previewMode) {
         setWindowTitle("XMG Thermik");
         resize(1280,900);
@@ -253,8 +257,8 @@ public:
         systemLayout->setContentsMargins(0,0,0,0);
         systemLayout->addWidget(energy->diagnostics());
         systemLayout->addWidget(health,1);
-        modes_=new ModePanel(energy,curvePage,gamingPage,localSession);
-        control->layout()->addWidget(curvePage);
+        modes_=new ModePanel(energy,curvePage,gamingPage,localSession,control->oasisPage());
+        static_cast<QVBoxLayout *>(control->layout())->insertWidget(0,curvePage);
         static_cast<QVBoxLayout *>(control->layout())->addStretch();
         using center::Group;
         shell_->add(Group::Dashboard,"dashboard","Home",home_->dashboard());
@@ -276,6 +280,9 @@ public:
         shell_->add(Group::Settings,"settings",ui::tr("Einstellungen","Settings"),settings);
         shell_->go("dashboard");
         if (!previewMode) {
+            home_->updater()->pendingWork=[this]{
+                return writing || diagnosis->busy() || control->busy() || home_->actionBusy() || closeAfterRun;
+            };
             home_->updater()->requestQuit=[this]{quitApp();};
             home_->updater()->startup();
             diagnosis->applicationState=[this]{return applicationState();};
@@ -791,16 +798,17 @@ private:
         }
         if (error.isEmpty()) {
             if (home_->updater()->commit([this](const QString &failure){
-                if (failure.isEmpty()) {close();return;}
+                if (failure.isEmpty()) {restartAfterUpdate=true;close();return;}
                 closingMessage->setText(failure+ui::tr("\nZum Beenden das Fenster schließen.","\nClose the window to quit."));
                 restore();
             })) {
-                closingMessage->setText(ui::tr("XMG Thermik wird installiert …","Installing XMG Thermik …"));
+                hide();
                 return;
             }
             close();
             return;
         }
+        home_->updater()->failedShutdown();
         closingMessage->setText(error+ui::tr("\n\nZum Beenden das Fenster erneut schließen.","\n\nClose the window again to quit."));
         if (isMinimized()) showNormal();
     }
@@ -855,7 +863,7 @@ private:
     }
 };
 }
-int main(int argc,char **argv) {
+static int runGui(int argc,char **argv,QByteArray &restart) {
     ::umask(S_IRWXG|S_IRWXO);
     if (argc==2 && QByteArrayView(argv[1])==ktc::detail::sensorWorkerArg) return ktc::detail::sensorWorker();
     if (argc==2 && QByteArrayView(argv[1])==ktc::presentWorkerArg) return ktc::presentWorker();
@@ -921,5 +929,18 @@ int main(int argc,char **argv) {
     }
     const int result=app.exec();
     window.showPage={};
+    if (dash.restartAfterUpdate) restart=QFile::encodeName(QDir::homePath()+"/.local/bin/xmg-thermik");
     return result;
+}
+int main(int argc,char **argv) {
+    QByteArray restart;
+    const int result=runGui(argc,argv,restart);
+    if (restart.isEmpty()) return result;
+    // Replace the process only after releasing the session and activation bus
+    // names. A detached launch before teardown would focus the closing window.
+    ::execl(restart.constData(),restart.constData(),static_cast<char *>(nullptr));
+    QApplication fallback(argc,argv);
+    QMessageBox::warning(nullptr,"XMG Thermik",ui::tr("Update installiert. Bitte XMG Thermik manuell öffnen.",
+                                                      "Update installed. Open XMG Thermik manually."));
+    return 1;
 }

@@ -249,12 +249,13 @@ class Editor::State final : public QObject {
     Plot *plot;
     Row fans{},pumps{};
     Curve draft;
+    std::optional<Curve> overlay;
     std::deque<Curve> history;
     bool pumpSelected=false,locked=false;
     std::optional<double> temperature;
 
     void refreshLive() {
-        const auto candidate=temperature ? preview(draft,*temperature) : std::nullopt;
+        const auto candidate=temperature ? preview(curve(),*temperature) : std::nullopt;
         plot->setLive(candidate ? temperature : std::nullopt);
         if (!candidate) {
             live->setText(ui::tr("Vorschau benötigt aktuelle Werte für CPU und GPU.",
@@ -283,12 +284,12 @@ class Editor::State final : public QObject {
                 box->setValue(values[i]);
             }
         };
-        sync(fans,draft.fan,lct::minFan);
-        sync(pumps,draft.pump,lct::minPump);
+        sync(fans,curve().fan,lct::minFan);
+        sync(pumps,curve().pump,lct::minPump);
         const QSignalBlocker blockFan(fan),blockPump(pump);
         fan->setChecked(!pumpSelected);
         pump->setChecked(pumpSelected);
-        plot->setSnapshot(draft,pumpSelected,locked);
+        plot->setSnapshot(curve(),pumpSelected,locked);
         refreshLive();
     }
     void showHint() {
@@ -429,7 +430,12 @@ public:
         refresh();
         showHint();
     }
-    Curve curve() const {return draft;}
+    Curve curve() const {return overlay.value_or(draft);}
+    void setOverlay(std::optional<Curve> value) {
+        if (value && (!locked || !valid(*value))) return;
+        overlay=value;
+        refresh();
+    }
     void setLocked(bool lock) {
         if (locked==lock) return;
         locked=lock;
@@ -452,6 +458,7 @@ QString Editor::summary() const {
                   "Temperature (°C)   %1\nFan (%)   %2\nPump (%)   %3")
                .arg(series(limits::temperatures),series(value.fan),series(value.pump));
 }
+void Editor::setOverlay(std::optional<Curve> value) {d->setOverlay(value);}
 void Editor::setLocked(bool locked) {d->setLocked(locked);}
 void Editor::setTemperature(std::optional<double> celsius) {d->setTemperature(celsius);}
 }

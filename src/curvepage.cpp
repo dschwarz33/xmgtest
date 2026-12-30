@@ -1,5 +1,6 @@
 #include "quality.hpp"
 #include "curvepage.hpp"
+#include "center_art.hpp"
 #include "curve_autosave.h"
 #include "language.hpp"
 #include "powercurve_limits.h"
@@ -64,7 +65,7 @@ QString fanState(const std::optional<curve::Duty> &target,int row,const QJsonObj
 class CurvePlot final : public QWidget {
 public:
     explicit CurvePlot(QWidget *parent):QWidget(parent) {
-        setMinimumHeight(134);
+        setMinimumHeight(206);
         setObjectName("curvePlot");
         setMouseTracking(true);
         setFocusPolicy(Qt::ClickFocus);
@@ -184,6 +185,8 @@ private:
         face.setPixelSize(12);
         p.setFont(face);
         const auto temps=curve::anchors(values);
+        p.fillRect(QRectF(left,pad,right()-left,bottom()-pad),QColor("#111820"));
+        p.fillRect(QRectF(x(temps.back()),pad,right()-x(temps.back()),bottom()-pad),QColor("#31262a"));
         constexpr int labelSpacing=3;
         const bool compact=y(lowDuty())-y(lowDuty()+step)<p.fontMetrics().capHeight()+labelSpacing;
         for (int pct=lowDuty();pct<=curve::maxDuty;pct+=step) {
@@ -205,6 +208,9 @@ private:
         tick(lowC);
         for (auto t:temps) tick(t);
         tick(highC);
+        p.setPen(QPen(QColor("#748697"),1.4));
+        p.drawLine(QPointF(left,pad),QPointF(left,bottom()));
+        p.drawLine(QPointF(left,bottom()),QPointF(right(),bottom()));
 
         // Solid and dashed strokes keep both channels visible when they coincide.
         const auto draw=[&](const curve::Points &points,const QColor &color,bool dashed) {
@@ -212,6 +218,18 @@ private:
             path.moveTo(left,y(points.front()));
             for (size_t i=0;i<temps.size();++i) path.lineTo(x(temps[i]),y(points[i]));
             path.lineTo(right(),y(points[temps.size()-1]));
+            if (&points==&pointsOf(values)) {
+                auto area=path;
+                area.lineTo(right(),bottom());
+                area.lineTo(left,bottom());
+                QLinearGradient fill(0,pad,0,bottom());
+                auto tone=color;
+                tone.setAlpha(52);
+                fill.setColorAt(0,tone);
+                tone.setAlpha(4);
+                fill.setColorAt(1,tone);
+                p.fillPath(area,fill);
+            }
             p.setPen(QPen(color,dashed?2.:3.,dashed?Qt::DashLine:Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
             p.setBrush(Qt::NoBrush);
             p.drawPath(path);
@@ -261,27 +279,23 @@ CurvePage::~CurvePage()=default;
 
 CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
     auto *page=new QVBoxLayout(this);
-    page->setContentsMargins(0,14,0,0);
+    page->setContentsMargins(0,0,0,0);
     page->setSpacing(12);
     auto *mode=panel(page);
     auto *top=new QHBoxLayout;
     top->addWidget(label(ui::tr("Lüftersteuerung","Fan control"),"heading"));
     top->addStretch();
     mainboard=new QPushButton(ui::tr("Mainboard","Firmware"));
-    preview=new QPushButton(ui::tr("Programm","Application"));
-    preview->setObjectName("curvePreview");
-    preview->setToolTip(ui::tr("Kurve bearbeiten, ohne die Lüfter zu übernehmen.","Edit the curve without starting fan control."));
-    program=new QPushButton(ui::tr("Steuerung starten …","Start control …"));
+    program=new QPushButton(ui::tr("Programm starten …","Start application control …"));
     mainboard->setObjectName("boardMode");
     program->setObjectName("programMode");
-    for (auto *button:{mainboard,preview}) {
+    for (auto *button:{mainboard,program}) {
         button->setCheckable(true);
         button->setStyleSheet(ownerStyle);
         button->setMinimumWidth(130);
         top->addWidget(button);
     }
     mode->addLayout(top);
-    connect(preview,&QPushButton::clicked,this,&CurvePage::openEditor);
     mode->addWidget(status=label({},"notice"));
     status->setWordWrap(true);
     mode->addWidget(limits=label({}));
@@ -298,10 +312,8 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
     connect(login,&QCheckBox::pressed,this,&CurvePage::cancelLogin);
     connect(login,&QCheckBox::clicked,this,&CurvePage::changeLogin);
     auto *body=panel(page,1);
-    chart=body->parentWidget();
-    chart->hide();
     auto *title=new QHBoxLayout;
-    title->addWidget(label(ui::tr("Basis nach Temperatur","Temperature curve"),"heading"));
+    title->addWidget(label(ui::tr("Lüfterkurve","Fan curve"),"heading"));
     title->addStretch();
     title->addWidget(live=label({}));
     title->addSpacing(14);
@@ -312,7 +324,10 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
     first->setStyleSheet("color:"+primary.name());
     second->setStyleSheet("color:"+secondary.name());
     body->addLayout(title);
+    auto *channelsRow=new QHBoxLayout;
+    body->addLayout(channelsRow);
     body->addWidget(plot=new CurvePlot(this),1);
+    plot->setFocusPolicy(Qt::StrongFocus);
     for (auto *item:{first,second})
         item->setToolTip(ui::tr("Die Prozentzahl zeigt die Temperaturkurve ohne zusätzliche Kühlung. Die Drehzahl wird separat gemessen.","The percentage shows the base curve before additional cooling. Fan speed is measured separately."));
 
@@ -342,8 +357,7 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
         edit(next,enabled ? ui::tr("Entwurf   ·   Das Programm berücksichtigt auch die Leistung in Watt.","Draft   ·   Power readings are taken into account.")
                           : ui::tr("Entwurf   ·   Das Programm folgt der Temperaturkurve.","Draft   ·   Following the temperature curve."));
     });
-    auto *channelsRow=new QHBoxLayout;
-    layout->addLayout(channelsRow);
+
     auto *group=new QButtonGroup(editor);
     for (int row:{firstChannel,secondChannel}) {
         const auto name=QString(ui::tr("Lüfter %1","Fan %1")).arg(row+1);
@@ -351,10 +365,15 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
         channel->setCheckable(true);
         channel->setObjectName(QString("selectFan%1").arg(row+1));
         channel->setToolTip(name+ui::tr(" im Diagramm bearbeiten"," in chart"));
+        const auto color=row==firstChannel ? primary : secondary;
+        channel->setIcon(center::icon(center::Icon::Fan,color));
+        channel->setIconSize(QSize(21,21));
         channel->setStyleSheet(QString(
-            "QPushButton:enabled {color:%1;}"
-            "QPushButton:enabled:checked {background:%1;color:#10252c;border-color:%1;}")
-            .arg((row==firstChannel ? primary : secondary).name()));
+            "QPushButton {text-align:left;padding:7px 17px;font-size:15px;color:%1;border:1px solid #394451;}"
+            "QPushButton:hover {border-color:%1;}"
+            "QPushButton:checked {background:%2;border:1px solid %1;}")
+            .arg(color.name(),row==firstChannel?"#173c36":"#20354e"));
+        channel->setMinimumWidth(132);
         group->addButton(channel,row);
         channelsRow->addWidget(channel);
     }
@@ -397,7 +416,7 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
     actions->addWidget(restoreDraft);
     actions->addWidget(save);
     channelsRow->addStretch();
-    channelsRow->addWidget(program);
+    channelsRow->addWidget(label(ui::tr("Drehzahlvorgabe (%)   /   Temperatur (°C)","Target (%)   /   Temperature (°C)")));
     auto *presets=new QHBoxLayout;
     profiles=new QComboBox;
     profiles->setObjectName("coolingProfiles");
@@ -487,7 +506,6 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
     for (auto *item:{mainboard,program,quiet,gaming,early,copy,undo,restoreDraft,save})
         connect(item,&QPushButton::pressed,this,&CurvePage::cancelLogin);
     connect(mainboard,&QPushButton::clicked,this,[this]{
-        expanded=false;
         emit manualHandback();
         request(false);
         refresh();
@@ -681,7 +699,7 @@ void CurvePage::updateAnchors() {
 }
 
 void CurvePage::openEditor() {
-    expanded=true;
+    plot->setFocus();
     refresh();
 }
 void CurvePage::edit(const curve::Curve &next,const QString &message,bool record) {
@@ -856,18 +874,19 @@ void CurvePage::refresh() {
     editMessage->setVisible(!application);
     limits->setVisible(!application);
 
-    chart->setVisible(expanded || locked() || application.has_value());
-    preview->setChecked(expanded || active || pendingStart);
-    preview->setEnabled(!locked());
-    mainboard->setChecked(firmware && !expanded);
-    program->setCheckable(active);
+    mainboard->setChecked(firmware);
     program->setChecked(active);
-    program->setText(active?ui::tr("Programm aktiv","Application active"):ui::tr("Steuerung starten …","Start control …"));
-    mainboard->setEnabled(!confirming && !awaitingRelease && (!pending || pendingStart) && (mayControl || firmware || expanded));
+    program->setText(active?ui::tr("Programm aktiv","Application active"):ui::tr("Programm starten …","Start application control …"));
+    mainboard->setEnabled(!confirming && !awaitingRelease && (!pending || pendingStart) && (mayControl || firmware));
     mainboard->setToolTip(pendingStart ? ui::tr("Angeforderte Übernahme zurückziehen","Withdraw pending takeover") : QString{});
     program->setEnabled(!locked() && available && ready && supported());
     program->setToolTip(supported() ? QString{} : quietDriverHint());
     editor->setEnabled(!locked());
+    copy->setEnabled(!locked() && draft.fan1!=draft.fan2);
+    undo->setEnabled(!locked() && !history.empty());
+    copy->setVisible(!locked());
+    undo->setVisible(!locked());
+    for (auto *channel:channels) channel->setEnabled(!locked());
     if (predictive->isChecked()!=draft.predictive) {
         const QSignalBlocker block(predictive);
         predictive->setChecked(draft.predictive);

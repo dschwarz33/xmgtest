@@ -1,5 +1,6 @@
 #pragma once
 #include "gesturebutton.hpp"
+#include "oasis_panel.hpp"
 #include "sampleclock.hpp"
 #include <optional>
 #include <QWidget>
@@ -12,7 +13,6 @@ class QPushButton;
 namespace ktc {
 QLabel *text(const QString &s, const char *role="sub");
 class Tachometer;
-class OasisPanel;
 class Control final : public QWidget {
     Q_OBJECT
 public:
@@ -30,7 +30,7 @@ public:
     [[nodiscard]] bool temporaryProfile(const QString &name,qint64 verifiedUs);
     void reserveApplicationProfile(bool reserved);
     QString profileOwner() const {return fedora.fresh()?provider:QString{};}
-    QWidget *oasisPage() const;
+    [[nodiscard]] OasisPanel *oasisPage() const {return external;}
     [[nodiscard]] QJsonObject oasisState() const;
     std::function<void()> editFedora,inspectFedora;
     QWidget *profilePage() const {return profileWidget;}

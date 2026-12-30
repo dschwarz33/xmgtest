@@ -59,8 +59,8 @@ powermizer::Applied preparePower(const modes::Power &power,const std::shared_ptr
     return powermizer::apply(power.nvidia,phase);
 }
 }
-ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network,bool local)
-    :energy_(energy),cooling_(cooling),network_(network),local_(local) {
+ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network,bool local,OasisPanel *oasis)
+    :energy_(energy),cooling_(cooling),network_(network),oasis_(oasis),local_(local) {
     auto *page=new QVBoxLayout(this);
     page->setContentsMargins(0,14,0,0);
     page->setSpacing(15);
@@ -75,9 +75,9 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
     auto *cards=new QHBoxLayout;
     cards->setSpacing(13);
     page->addLayout(cards);
-    const std::array<Icon,modes::Count> icons{Icon::Laptop,Icon::Gauge,Icon::Game};
+    const std::array<Icon,modes::Count> icons{Icon::Laptop,Icon::Power,Icon::Game};
     const std::array<QColor,modes::Count> colors{QColor("#89bdff"),QColor("#ffb573"),QColor("#6ce9b8")};
-    for (int i=0;i<modes::Count;++i) {
+    for (const int i:modes::order) {
         auto &tile=tiles_[i];
         auto *body=card(cards);
         auto *title=new QHBoxLayout;
@@ -89,6 +89,7 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
         body->addSpacing(4);
         tile.energy=field(body,Icon::Power,ui::tr("Energieprofil","Power profile"));
         tile.fans=field(body,Icon::Fan,ui::tr("Kühlprofil","Cooling profile"));
+        tile.external=field(body,Icon::Water,ui::tr("OASIS-Kühlprofil","OASIS cooling"));
         tile.wifi=field(body,Icon::Network,ui::tr("Netzwerk-Gaming","Network gaming"));
         tile.apps=field(body,Icon::Programs,ui::tr("Anwendungen","Applications"));
         body->addStretch();
@@ -101,7 +102,7 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
         body->addWidget(tile.use);
         connect(tile.edit,&QPushButton::clicked,this,[this,i]{
             if (!reserved_ && !closing_ && valid_ && !config_.automatic)
-                modes::editMode(this,config_,i,[this]{reload();});
+                modes::editMode(this,config_,i,[this]{reload();},oasis_);
         });
         connect(tile.use,&QPushButton::clicked,this,[this,i]{select(i);});
     }
@@ -115,20 +116,26 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
     bar->addWidget(text(ui::tr("Ohne Treffer","No match")));
     fallback_=new QComboBox;
     fallback_->setObjectName("modeFallback");
-    for (int i=0;i<modes::Count;++i) fallback_->addItem(modes::name(i));
+    for (int i:modes::order) fallback_->addItem(modes::name(i),i);
     bar->addWidget(fallback_);
     automatic_=new QPushButton;
     automatic_->setObjectName("modeAutomatic");
     automatic_->setCheckable(true);
     bar->addWidget(automatic_);
     automation->addLayout(bar);
-    automation->addWidget(text(ui::tr("Bei mehreren Treffern gilt Gamer vor Performance vor Ausgeglichen.",
-                                      "When apps overlap, Gamer takes priority over Performance, then Balanced.")));
+    automation->addWidget(text(ui::tr(
+        "Alle 3 Sekunden werden die ausgewählten Apps geprüft. Nach zwei Prüfungen ohne Treffer gilt der Standard. "
+        "Vorrang haben Gamer, dann Ausgeglichen, dann Energiesparen.",
+        "Selected apps are checked every 3 seconds. Two misses restore the default. "
+        "Priority is Gamer, then Balanced, then Power saver.")));
+    automation->addWidget(trigger_=text({},"plain"));
+    trigger_->setObjectName("modeTrigger");
+    trigger_->setTextFormat(Qt::PlainText);
     automation->addWidget(status_=text({},"notice"));
     page->addStretch(5);
     connect(fallback_,&QComboBox::activated,this,[this](int index){
         auto next=config_;
-        next.fallback=index;
+        next.fallback=fallback_->itemData(index).toInt();
         if (!reserved_ && !closing_ && !config_.automatic && modes::save(config_,next)) config_=next;
         else status_->setText(ui::tr("Auswahl nicht gespeichert.","Selection not saved."));
         render();
@@ -171,6 +178,7 @@ void ModePanel::render() {
         const bool current=reserved_ && desired_==i;
         t.energy->setText(m.power);
         t.fans->setText(m.fan.isEmpty()?ui::tr("Unverändert","Unchanged"):m.fan);
+        t.external->setText(modes::externalLabel(m.oasis?m.oasis->preset:QString{}));
         t.wifi->setText(modes::networkLabel(m));
         t.apps->setText(m.programs.isEmpty()?ui::tr("Keine","None"):m.programs.size()==1?m.programs.first():
                        m.programs.first()+"   +"+QString::number(m.programs.size()-1));
@@ -182,7 +190,8 @@ void ModePanel::render() {
         t.use->setEnabled(live && !config_.automatic && (!reserved_ || desired_!=none));
     }
     legacy_->setEnabled(canEdit);
-    fallback_->setCurrentIndex(config_.fallback);
+    trigger_->setVisible(automatic() && !closing_);
+    fallback_->setCurrentIndex(fallback_->findData(config_.fallback));
     fallback_->setEnabled(canEdit);
     automatic_->setChecked(config_.automatic);
     automatic_->setText(config_.automatic?ui::tr("Automatik ausschalten","Disable automation"):ui::tr("Automatik einschalten","Enable automation"));
@@ -194,13 +203,26 @@ bool ModePanel::confirm(int index) {
     const auto frozen=config_;
     const auto previous=desired_;
     QStringList lines;
-    bool switched=false,control=false,guard=false;
+    bool switched=false,control=false,guard=false,external=false;
     for (int i=0;i<modes::Count;++i) {
         if (index!=none && i!=index) continue;
         const auto &m=config_.modes[i];
         const auto power=config_.powers.value(m.power);
         lines<<modes::name(i)+"  ·  "+m.power+" ("+power.fedora+")  ·  NVIDIA "+modes::gpuLabel(power.nvidia);
         if (!m.fan.isEmpty()) lines<<ui::tr("Programm übernimmt die Lüfter mit ","Application controls fans with ")+m.fan;
+        if (m.oasis) {
+            external=true;
+            const auto &o=*m.oasis;
+            if (!oasis_ || oasis_->modeTarget()!=o.target) {
+                status_->setText(ui::tr("OASIS-Zuordnung für %1 prüfen.","Check OASIS binding for %1.").arg(modes::name(i)));
+                return false;
+            }
+            QStringList points;
+            for (size_t j=0;j<o.curve.fan.size();++j)
+                points<<QString("%1° %2/%3").arg(oasis_curve::limits::temperatures[j]).arg(o.curve.fan[j]).arg(o.curve.pump[j]);
+            lines<<"OASIS · "+modes::externalLabel(o.preset)+" · "+o.target
+                 <<ui::tr("Lüfter/Pumpe in % · ","Fan/pump in % · ")+points.join("   ");
+        }
         if (m.network) {
             lines<<ui::tr("Netzwerk-Gaming · ","Network gaming · ")+modes::networkLabel(m)+
                 (m.probe?ui::tr(" · Router-Ping"," · router ping"):"");
@@ -214,6 +236,11 @@ bool ModePanel::confirm(int index) {
     if (index==none) lines<<ui::tr("Ohne Treffer · ","No match · ")+modes::name(config_.fallback)
         <<ui::tr("Die Freigabe gilt auch nach dem nächsten Programmstart.","This approval persists across application restarts.");
     if (control) lines<<ui::tr("Die Lüftersteuerung kann automatisch starten.","Fan control can start automatically.");
+    if (external)
+        lines<<ui::tr("OASIS nur gefüllt, entlüftet und dicht betreiben. Kurven werden bei normalem Durchfluss auch im Tray gesendet. "
+                      "Beim Stoppen bleiben die letzten Vorgaben am Gerät.",
+                      "Use only a filled, bled, leak-free OASIS. Curves run with normal flow, including in the tray. "
+                      "Stopping leaves the last targets on the unit.");
     if (switched) lines<<ui::tr("Ein WLAN-Profilwechsel kann die Verbindung unterbrechen.","Switching Wi-Fi profiles may interrupt the connection.");
     if (guard) lines<<ui::tr("Die Scanregel betrifft das lokale Konto auf allen WLAN-Adaptern.","The scan policy covers every wireless adapter for this account.");
     QMessageBox box(QMessageBox::Question,index==none?ui::tr("Automatik freigeben?","Allow automatic switching?"):
@@ -266,6 +293,7 @@ bool ModePanel::reserve() {
     }
     failed_=false;
     reserved_=true;
+    trigger_->clear();
     previous_=none;
     misses_=0;
     lastScan_=-1;
@@ -297,9 +325,16 @@ void ModePanel::scan() {
         }
         lastScan_=result.startedMs;
         const int chosen=modes::choose(config_,result.found);
+        QStringList hits;
+        for (const auto &p:config_.modes[chosen].programs) if (result.found.contains(apps::key(p))) hits<<p;
+        trigger_->setText(hits.isEmpty()?ui::tr("Keine passende App · Standard ist ","No matching app · default is ")+modes::name(chosen):
+            hits.join(", ")+"   →   "+modes::name(chosen));
         if (chosen==desired_) {misses_=0;return;}
         if (previous_!=chosen) {previous_=chosen;misses_=0;}
-        if (desired_!=none && chosen==config_.fallback && ++misses_<apps::missesToRelease) return;
+        if (desired_!=none && hits.isEmpty() && ++misses_<apps::missesToRelease) {
+            trigger_->setText(ui::tr("Kein Treffer · warte auf zweite Prüfung","No match · waiting for a second check"));
+            return;
+        }
         misses_=0;
         change(chosen);
     });
@@ -314,6 +349,7 @@ void ModePanel::cancelGpu() {
 void ModePanel::change(int index) {
     desired_=index;
     cancelGpu();
+    if (oasis_) oasis_->stopMode();
     network_->stopMode();
     energy_->rules()->stopMode();
     state_=State::Releasing;
@@ -370,6 +406,8 @@ void ModePanel::advance() {
     auto *rules=energy_->rules();
     if (state_==State::Releasing) {
         if (energy_->ruleActive() || !network_->settled()) return;
+        if (desired_!=none && config_.modes[desired_].oasis && oasis_ &&
+            oasis_->consoleStatus()["phase"]=="stopping") return;
         if (cooling_->transitioning() && (desired_!=none || gpu_.changed() || phase_)) return;
         if (!drainGpu(false)) return;
         if (desired_==none) {
@@ -419,13 +457,21 @@ void ModePanel::advance() {
             fail(ui::tr("Netzwerk-Gaming nicht verfügbar.","Network gaming unavailable."));
             return;
         }
+        if (m.oasis && oasis_) (void)oasis_->startMode(m.oasis->target,m.oasis->curve);
         state_=State::Running;
         render();
     }
     if (state_==State::Running) {
         const auto network=m.network && network_->consoleStatus()["profile_confirmed"]!=true ?
             ui::tr(" · WLAN noch unbestätigt"," · Wi-Fi unconfirmed"):QString{};
-        status_->setText(modes::name(desired_)+ui::tr(" aktiv"," active")+network);
+        QString external;
+        if (m.oasis) {
+            external=(!oasis_ || !oasis_->modeOwned())?ui::tr(" · OASIS-Kurve inaktiv. Verbindung und Durchfluss prüfen.",
+                " · OASIS curve inactive. Check connection and flow."):
+                oasis_->consoleStatus()["phase"]=="running"?ui::tr(" · OASIS aktiv"," · OASIS active"):
+                ui::tr(" · Prüfe OASIS"," · Checking OASIS");
+        }
+        status_->setText(modes::name(desired_)+ui::tr(" aktiv"," active")+network+external);
     }
 }
 void ModePanel::shutdown() {
@@ -434,6 +480,7 @@ void ModePanel::shutdown() {
     ++generation_;
     cancelGpu();
     if (reserved_) {
+        if (oasis_) oasis_->stopMode();
         network_->stopMode();
         energy_->rules()->stopMode();
     }

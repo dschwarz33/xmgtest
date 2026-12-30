@@ -1,11 +1,15 @@
 #include "mode_edit.hpp"
+#include "oasis_panel.hpp"
+#include "center_art.hpp"
+#include <QDialogButtonBox>
+#include <QHBoxLayout>
+#include <QSignalBlocker>
 #include "gaming_worker.hpp"
 #include "language.hpp"
 #include "tunedconfig.hpp"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
-#include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QLabel>
@@ -22,6 +26,7 @@ namespace {
 struct Form {
     QDialog *dialog;
     QVBoxLayout *column;
+    QHBoxLayout *content=new QHBoxLayout;
     QFormLayout *rows;
     QLabel *notice;
     QPushButton *save;
@@ -37,7 +42,8 @@ struct Form {
         auto *heading=new QLabel(title);
         heading->setObjectName("heading");
         column->addWidget(heading);
-        column->addLayout(rows);
+        content->addLayout(rows);
+        column->addLayout(content);
         notice->setTextFormat(Qt::PlainText);
         notice->setWordWrap(true);
         notice->setObjectName("notice");
@@ -160,9 +166,25 @@ void editPower(QWidget *parent,std::function<void()> changed) {
     f.dialog->open();
 }
 
-void editMode(QWidget *parent,const Config &before,int index,std::function<void()> changed) {
+void editMode(QWidget *parent,const Config &before,int index,std::function<void()> changed,OasisPanel *oasis) {
     const Form f(parent,name(index)+tr(" einrichten"," settings"));
     const auto current=before.modes[index];
+    f.content->setSpacing(24);
+    f.rows->addRow(center::label(tr("Profile","Profiles"),"heading"));
+    // The device identity and both curves are captured at dialog creation.
+    const auto target=oasis?oasis->modeTarget():QString{};
+    const auto draft=oasis?oasis->draft():oasis_curve::Curve{};
+    auto *external=selection("modeOasis");
+    external->addItem(tr("Unverändert","Unchanged"),QString{});
+    if (current.oasis) {
+        external->addItem(externalLabel(current.oasis->preset)+tr(" · gespeichert"," · saved"),"saved");
+        external->setCurrentIndex(1);
+    }
+    if (!target.isEmpty()) {
+        for (const auto *key:{"balanced","quiet","early"}) external->addItem(externalLabel(key),key);
+        external->addItem(tr("Eigene Kurve übernehmen","Copy current curve"),"custom");
+    }
+    external->setEnabled(external->count()>1);
     auto *power=selection("modePower");
     power->addItems(before.powers.keys());
     power->setCurrentText(current.power);
@@ -172,6 +194,11 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
     cooling->setCurrentIndex(cooling->findData(current.fan));
     f.rows->addRow(tr("Energieprofil","Power profile"),power);
     f.rows->addRow(tr("Kühlprofil","Cooling profile"),cooling);
+    f.rows->addRow(tr("OASIS-Kühlprofil","OASIS cooling"),external);
+    auto *oasisHint=center::label(target.isEmpty()?tr("Zuerst unter OASIS ein Gerät zuordnen.","Pair a device under OASIS first.") :
+        tr("Nur bei verbundenem Gerät und normalem Durchfluss.","Requires a connected unit and normal flow."),"sub");
+    oasisHint->setWordWrap(true);
+    f.rows->addRow(oasisHint);
     auto *enabled=new QCheckBox(tr("Netzwerk-Gaming einschalten","Enable network gaming"));
     enabled->setObjectName("modeNetwork");
     auto *wifi=selection("modeWifi");
@@ -208,9 +235,20 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
     });
     profiles->setFuture(QtConcurrent::run([]{return gaming::Network::choices();}));
     toggle();
+    auto *right=new QVBoxLayout;
+    f.content->addLayout(right,1);
+    auto *appHeader=new QHBoxLayout;
+    appHeader->addWidget(center::label(tr("Anwendungen","Applications"),"heading"));
+    appHeader->addStretch();
+    auto *selected=new QCheckBox;
+    selected->setObjectName("modeSelectedOnly");
+    appHeader->addWidget(selected);
+    right->addLayout(appHeader);
     auto *search=new QLineEdit;
+    search->setClearButtonEnabled(true);
+    search->addAction(center::icon(center::Icon::Search,QColor("#89bdff")),QLineEdit::LeadingPosition);
     search->setObjectName("modeSearch");
-    search->setPlaceholderText(tr("Suchen oder Dateinamen eintragen, z. B. steam","Search or type a filename such as steam"));
+    search->setPlaceholderText(tr("Suchen oder Dateiname …","Search or enter filename …"));
     auto *add=new QPushButton(tr("Hinzufügen","Add"));
     add->setAutoDefault(false);
     auto *row=new QHBoxLayout;
@@ -218,19 +256,34 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
     row->addWidget(add);
     auto *programs=new QListWidget;
     programs->setObjectName("modePrograms");
-    programs->setMinimumHeight(135);
+    programs->setMinimumSize(320,210);
+    programs->setSpacing(3);
     programs->setSelectionMode(QAbstractItemView::NoSelection);
-    f.rows->addRow(new QLabel(tr("Automatisch aktiv bei","Activate automatically for")));
-    f.rows->addRow(row);
-    f.rows->addRow(programs);
-    f.notice->setText(tr("Markiere Anwendungen für diesen Modus. Markierte Apps wechseln aus anderen Modi hierher.",
-                         "Check applications for this mode. Checked apps move here from their previous mode."));
+    right->addLayout(row);
+    right->addWidget(programs,1);
+    auto *hint=center::label(tr("Eine laufende App genügt. Wähle Steam nur, wenn schon der offene Client zählen soll.",
+                                "One running app is enough. Select Steam only if the open client should count."),"sub");
+    hint->setWordWrap(true);
+    right->addWidget(hint);
+    f.notice->setText(tr("Nach dem Speichern die Automatik in der Übersicht einschalten.",
+                         "After saving, enable automatic switching in the overview."));
     const auto filter=[=]{
+        int marked=0;
+        QStringList moving;
         for (int i=0;i<programs->count();++i) {
             auto *item=programs->item(i);
-            item->setHidden(!item->text().contains(search->text().trimmed(),Qt::CaseInsensitive));
+            const bool checked=item->checkState()==Qt::Checked;
+            marked+=int(checked);
+            if (checked && item->data(Qt::UserRole+1).isValid()) moving<<item->text();
+            item->setHidden((selected->isChecked() && !checked) ||
+                            !item->text().contains(search->text().trimmed(),Qt::CaseInsensitive));
         }
+        selected->setText(tr("Nur ausgewählte (%1)","Selected only (%1)").arg(marked));
+        f.notice->setText(moving.isEmpty()?tr("Nach dem Speichern die Automatik in der Übersicht einschalten.",
+                                             "After saving, enable automatic switching in the overview.") :
+            tr("Wechseln aus einem anderen Modus hierher · ","Moving from another mode · ")+moving.join(", "));
     };
+    const auto defaultIcon=center::icon(center::Icon::App,QColor("#89bdff"));
     const auto append=[=](const QString &exe,bool checked) {
         const auto key=apps::key(exe);
         for (int i=0;i<programs->count();++i) {
@@ -239,13 +292,28 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
             if (checked) item->setCheckState(Qt::Checked);
             return;
         }
-        auto *item=new QListWidgetItem(exe,programs);
+        const QSignalBlocker block(programs);
+        auto *item=new QListWidgetItem(QIcon::fromTheme(exe,defaultIcon),exe,programs);
+        for (const auto other:order) {
+            if (other==index) continue;
+            for (const auto &existing:before.modes[other].programs) {
+                if (apps::key(existing)!=key) continue;
+                item->setData(Qt::UserRole+1,name(other));
+                item->setToolTip(tr("Zugeordnet zu ","Assigned to ")+name(other));
+                item->setForeground(QColor("#ffb573"));
+            }
+        }
         item->setData(Qt::UserRole,key);
         item->setCheckState(checked?Qt::Checked:Qt::Unchecked);
     };
     for (const auto &exe:current.programs) append(exe,true);
+    for (const auto other:order) if (other!=index)
+        for (const auto &exe:before.modes[other].programs) append(exe,false);
     append("steam",false);
     append("PathOfExileSteam.exe",false);
+    filter();
+    QObject::connect(selected,&QCheckBox::toggled,f.dialog,filter);
+    QObject::connect(programs,&QListWidget::itemChanged,f.dialog,filter);
     auto *processes=new QFutureWatcher<apps::Scan>(f.dialog);
     QObject::connect(processes,&QFutureWatcherBase::finished,f.dialog,[=]{
         auto names=processes->result().found.values();
@@ -270,6 +338,17 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
         auto &m=next.modes[index];
         m.power=power->currentText();
         m.fan=cooling->currentData().toString();
+        const auto key=external->currentData().toString();
+        if (key.isEmpty()) m.oasis.reset();
+        else if (key!="saved") {
+            if (!oasis || target.isEmpty() || target!=oasis->modeTarget() ||
+                (key=="custom" && draft!=oasis->draft())) {
+                f.notice->setText(tr("Gerät oder OASIS-Kurve geändert. Bitte erneut öffnen.",
+                                     "OASIS device or curve changed. Reopen this dialog."));
+                return;
+            }
+            m.oasis=External{target,key,preset(key).value_or(draft)};
+        }
         m.network=enabled->isChecked();
         if (m.network && wifi->currentIndex()<0) return;
         m.switchWifi=m.network && wifi->currentIndex()>0;

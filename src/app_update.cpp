@@ -2,7 +2,11 @@
 #include "center_art.hpp"
 #include "language.hpp"
 #include <QCheckBox>
+#include <QDialog>
 #include <QFile>
+#include <QPlainTextEdit>
+#include <QProgressBar>
+#include <QPointer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -85,6 +89,50 @@ AppUpdate::AppUpdate(QVBoxLayout *panel,QByteArray worker):QObject(panel),worker
     }
     buttons->addStretch();
     panel->addLayout(buttons);
+    changesTitle_=center::label(ui::tr("Änderungen in der installierten Version","Changes in the installed version"),"heading");
+    panel->addSpacing(8);
+    panel->addWidget(changesTitle_);
+    changes_=new QPlainTextEdit;
+    changes_->setObjectName("releaseNotes");
+    changes_->setReadOnly(true);
+    changes_->setMaximumBlockCount(update_limits::maxNotes);
+    changes_->setMinimumHeight(110);
+    changes_->setMaximumHeight(165);
+    QFile history(":/CHANGELOG.md");
+    if (history.open(QIODevice::ReadOnly)) {
+        auto body=QString::fromUtf8(history.readAll()).section("## ",1,1);
+        localNotes_=body.remove("**").trimmed();
+        changes_->setPlainText(localNotes_);
+    }
+    panel->addWidget(changes_);
+    window_=new QDialog(apply_->window(),Qt::Window|Qt::WindowTitleHint|Qt::WindowMinimizeButtonHint);
+    window_->setObjectName("updateWindow");
+    window_->setWindowTitle("XMG Thermik · Updater");
+    window_->setAttribute(Qt::WA_QuitOnClose,false);
+    window_->setMinimumWidth(495);
+    auto *layout=new QVBoxLayout(window_);
+    layout->setContentsMargins(26,22,26,22);
+    layout->setSpacing(15);
+    layout->addWidget(center::label("XMG Thermik   /   Updater","heading"));
+    layout->addWidget(step_=center::label({},"notice"));
+    step_->setWordWrap(true);
+    layout->addWidget(bar_=new QProgressBar);
+    bar_->setTextVisible(false);
+    bar_->setFixedHeight(10);
+    bar_->setStyleSheet("QProgressBar{background:#29313d;border:0;border-radius:4px;}"
+                        "QProgressBar::chunk{background:#63e4b5;border-radius:4px;}");
+    layout->addWidget(time_=center::label({},"sub"));
+    auto *bottom=new QHBoxLayout;
+    bottom->addStretch();
+    bottom->addWidget(retry_=new QPushButton(ui::tr("Erneut versuchen","Retry")));
+    bottom->addWidget(stop_=new QPushButton(ui::tr("Abbrechen","Cancel")));
+    layout->addLayout(bottom);
+    connect(retry_,&QPushButton::clicked,this,&AppUpdate::requestInstall);
+    connect(stop_,&QPushButton::clicked,this,&AppUpdate::cancel);
+    connect(window_,&QDialog::rejected,this,[this]{
+        if (armed_ || installing()) window_->show();
+        else cancel();
+    });
     connect(check_,&QPushButton::clicked,this,&AppUpdate::check);
     connect(apply_,&QPushButton::clicked,this,&AppUpdate::prepare);
     connect(cancel_,&QPushButton::clicked,this,&AppUpdate::cancel);
@@ -96,7 +144,10 @@ AppUpdate::AppUpdate(QVBoxLayout *panel,QByteArray worker):QObject(panel),worker
     connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
         if (error==QProcess::FailedToStart) {failure_="missing";finish(false);}
     });
-    connect(&ticker_,&QTimer::timeout,this,&AppUpdate::progress);
+    connect(&ticker_,&QTimer::timeout,this,[this]{
+        if (phase_==Phase::Ready && waiting_) requestInstall();
+        else progress();
+    });
     refresh();
 }
 void AppUpdate::startup() {
@@ -110,9 +161,11 @@ void AppUpdate::refresh() {
     const bool ready=phase_==Phase::Ready;
     check_->setEnabled(!closing_ && phase_==Phase::Idle && !worker_.isEmpty());
     apply_->setVisible(ready || (phase_==Phase::Idle && !candidate_.isEmpty()));
-    apply_->setEnabled(!closing_ && !armed_);
-    apply_->setText(ready?ui::tr("Beenden und installieren","Quit and install"):
-                            ui::tr("Update vorbereiten …","Prepare update …"));
+    apply_->setEnabled(!closing_ && !armed_ && (ready || phase_==Phase::Idle));
+    apply_->setText(ready?ui::tr("Installation fortsetzen","Resume installation"):
+                            ui::tr("Update installieren","Install update"));
+    retry_->setVisible(ready && !armed_ && !closing_ && !waiting_);
+    stop_->setEnabled(!armed_ && !closing_ && (ready || phase_==Phase::Preparing));
     cancel_->setVisible(ready || phase_==Phase::Checking || phase_==Phase::Preparing);
     cancel_->setEnabled(!armed_ && !closing_);
     timing_->setVisible(ticker_.isActive());
@@ -123,28 +176,26 @@ void AppUpdate::check() {
     phase_=Phase::Checking;
     candidate_.clear();
     sha_.clear();
+    notes_.clear();
+    changesTitle_->setText(ui::tr("Änderungen in der installierten Version","Changes in the installed version"));
+    changes_->setPlainText(localNotes_);
     start({"check",KTC_VERSION});
 }
 void AppUpdate::prepare() {
     if (closing_ || armed_) return;
-    if (phase_==Phase::Ready && requestQuit) {
-        armed_=true;
-        refresh();
-        requestQuit();
-        if (!closing_) {armed_=false;refresh();}
-        return;
-    }
+    if (phase_==Phase::Ready) {requestInstall();return;}
     if (phase_!=Phase::Idle || candidate_.isEmpty()) return;
     phase_=Phase::Confirming;
     refresh();
-    auto *box=new QMessageBox(QMessageBox::Question,ui::tr("Update vorbereiten","Prepare update"),
-        ui::tr("Version %1 aus dschwarz33/xmgtest herunterladen und lokal bauen?",
-               "Download and build version %1 from dschwarz33/xmgtest?").arg(candidate_),
+    auto *box=new QMessageBox(QMessageBox::Question,ui::tr("Update installieren?","Install update?"),
+        ui::tr("XMG Thermik %1 jetzt installieren und neu starten?",
+               "Install XMG Thermik %1 and restart now?").arg(candidate_),
         QMessageBox::Ok|QMessageBox::Cancel,apply_->window());
-    box->setInformativeText(ui::tr("Dabei wird Code aus dem Repository mit deinen Benutzerrechten ausgeführt. "
-        "Erst „Beenden und installieren“ ersetzt die App in ~/.local. Einstellungen und Treiber bleiben erhalten.",
-        "This runs code from the repository as your user. Only “Quit and install” replaces the app in ~/.local. "
-        "Settings and drivers are preserved."));
+    box->button(QMessageBox::Ok)->setText(ui::tr("Ja, installieren","Yes, install"));
+    box->setInformativeText(ui::tr("Der Updater lädt den Quellcode von dschwarz33/xmgtest und kompiliert ihn mit deinen Benutzerrechten. "
+        "Danach beendet er XMG Thermik, installiert das Update und öffnet die App wieder. Einstellungen und Treiber bleiben erhalten.",
+        "The updater downloads and builds source from dschwarz33/xmgtest as your user, then closes XMG Thermik, installs the update "
+        "and reopens the app. Settings and drivers are preserved."));
     box->setDetailedText("Commit "+sha_);
     box->setDefaultButton(QMessageBox::Cancel);
     box->setAttribute(Qt::WA_DeleteOnClose);
@@ -152,9 +203,48 @@ void AppUpdate::prepare() {
         if (closing_ || phase_!=Phase::Confirming) return;
         if (result!=QMessageBox::Ok) {phase_=Phase::Idle;refresh();return;}
         phase_=Phase::Preparing;
+        showUpdater();
         start({"prepare",KTC_VERSION,candidate_,sha_});
     });
     box->open();
+}
+void AppUpdate::showUpdater() {
+    window_->setWindowTitle("XMG Thermik "+candidate_+" · Updater");
+    bar_->setRange(0,0);
+    window_->show();
+    window_->raise();
+}
+void AppUpdate::requestInstall() {
+    if (closing_ || phase_!=Phase::Ready || armed_ || !requestQuit) return;
+    // Poll only transient work such as an OASIS watch. After an explicit
+    // cancelled quit, a new attempt must always be requested by the user.
+    waiting_=pendingWork && pendingWork();
+    if (waiting_) {
+        stage_=ui::tr("Warte auf den laufenden Vorgang","Waiting for the current operation");
+        refresh();
+        progress();
+        return;
+    }
+    armed_=true;
+    stage_=ui::tr("XMG Thermik sicher beenden","Closing XMG Thermik safely");
+    refresh();
+    progress();
+    const QPointer<AppUpdate> self(this);
+    requestQuit();
+    if (!self || closing_) return;
+    // The user may have kept an unsaved recording or another operation is busy.
+    armed_=false;
+    stage_=ui::tr("Noch nicht beendet. Offene Vorgänge prüfen und erneut versuchen",
+                  "App still running. Check pending work, then retry");
+    progress();
+    refresh();
+}
+void AppUpdate::failedShutdown() {
+    if (phase_==Phase::Ready) {
+        armed_=false;
+        cancel();
+    }
+    window_->hide();
 }
 void AppUpdate::start(const QStringList &arguments) {
     failure_.clear();
@@ -170,8 +260,10 @@ void AppUpdate::start(const QStringList &arguments) {
 void AppUpdate::progress() {
     const auto seconds=elapsed_.elapsed()/1000;
     status_->setText(stage_+" …");
+    step_->setText(candidate_+"   ·   "+stage_+" …");
     timing_->setText(ui::tr("%1 s verstrichen   ·   letzte Meldung vor %2 s","%1 s elapsed   ·   last progress %2 s ago")
                      .arg(seconds).arg(seconds-last_));
+    time_->setText(timing_->text());
 }
 void AppUpdate::read() {
     while (process_.canReadLine()) {
@@ -186,24 +278,38 @@ void AppUpdate::read() {
                 candidate_=v;
                 sha_=sha;
             }
+        } else if (step=="note" && phase_==Phase::Checking && !sha_.isEmpty() && obj["commit"]==sha_ &&
+                   notes_.size()<update_limits::maxNotes && obj["text"].isString()) {
+            auto line=obj["text"].toString();
+            if (line.startsWith("## ")) line.remove(0,3);
+            notes_.append(line);
         } else if (step=="ready" && phase_==Phase::Preparing) {
-            ticker_.stop();
             phase_=Phase::Ready;
-            status_->setText(ui::tr("Version %1 ist bereit. Zum Installieren die App über den Button beenden.",
-                                    "Version %1 is ready. Use the button to quit and install.").arg(candidate_));
+            bar_->setRange(0,1);
+            bar_->setValue(1);
+            stage_=ui::tr("Installation bereit","Ready to install");
             refresh();
+            // The confirmation and process read callbacks must finish first.
+            QTimer::singleShot(0,this,&AppUpdate::requestInstall);
         } else if (step=="installed" && phase_==Phase::Installing && obj["version"]==candidate_) {
             installed_=true;
         } else if (ticker_.isActive() && !stepText(step).isEmpty()) {
             stage_=stepText(step);
-            if (obj["total"].toInt()>0) stage_+=QString("   ·   %1 / %2").arg(obj["done"].toInt()).arg(obj["total"].toInt());
+            const int total=obj["total"].toInt(),done=obj["done"].toInt();
+            if (total>0 && done>=0 && done<=total) {
+                bar_->setRange(0,total);
+                bar_->setValue(done);
+                stage_+=QString("   ·   %1 / %2").arg(done).arg(total);
+            } else bar_->setRange(0,0);
             progress();
         }
     }
 }
 void AppUpdate::finish(bool success) {
     ticker_.stop();
+    waiting_=false;
     const auto previous=std::exchange(phase_,Phase::Idle);
+    window_->hide();
     if (previous==Phase::Installing) {
         if (success && installed_) phase_=Phase::Installed;
         auto callback=std::move(finished_);
@@ -216,6 +322,9 @@ void AppUpdate::finish(bool success) {
     else if (QVersionNumber::fromString(candidate_)>QVersionNumber::fromString(KTC_VERSION)) {
         const auto text=ui::tr("XMG Thermik %1 ist verfügbar.","XMG Thermik %1 is available.").arg(candidate_);
         status_->setText(text+"   ·   "+sha_.left(8));
+        changesTitle_->setText(ui::tr("Neu in %1","New in %1").arg(candidate_));
+        changes_->setPlainText(notes_.isEmpty()?ui::tr("Versionshinweise konnten nicht geladen werden.",
+                                                       "Release notes unavailable."):notes_.join("\n"));
         refresh();
         if (notify) notify(text);
         return;
@@ -224,10 +333,11 @@ void AppUpdate::finish(bool success) {
     refresh();
 }
 void AppUpdate::cancel() {
-    if (phase_!=Phase::Ready && phase_!=Phase::Preparing && phase_!=Phase::Checking) return;
+    if (armed_ || (phase_!=Phase::Ready && phase_!=Phase::Preparing && phase_!=Phase::Checking)) return;
     const auto previous=std::exchange(phase_,Phase::Cancelling);
     ticker_.stop();
     status_->setText(ui::tr("Abbruch läuft …","Cancelling …"));
+    step_->setText(status_->text());
     refresh();
     if (previous==Phase::Ready) process_.closeWriteChannel();
     else process_.terminate();
@@ -239,6 +349,11 @@ void AppUpdate::shutdown() {
 bool AppUpdate::commit(std::function<void(QString)> finished) {
     if (!closing_ || !armed_ || phase_!=Phase::Ready || !finished) return false;
     phase_=Phase::Installing;
+    stage_=stepText("installing");
+    bar_->setRange(0,0);
+    progress();
+    refresh();
+    window_->show();
     finished_=std::move(finished);
     process_.write("install\n");
     process_.closeWriteChannel();

@@ -13,6 +13,8 @@ public:
     ~Editor() override;
     [[nodiscard]] Curve curve() const;
     [[nodiscard]] QString summary() const;
+    // Temporary, read-only view. The user's own draft and undo stack stay intact.
+    void setOverlay(std::optional<Curve> curve);
     void setLocked(bool locked);
     void setTemperature(std::optional<double> celsius);
 private:

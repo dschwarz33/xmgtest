@@ -1,5 +1,7 @@
 #include "modes.hpp"
 #include "language.hpp"
+#include "oasis_store.hpp"
+#include "oasis_panel_limits.h"
 #include "tunedconfig.hpp"
 #include <QFile>
 #include <QLockFile>
@@ -18,23 +20,54 @@ QString path(bool create) {
     const auto root=apps::profileDirectory(create);
     return root.isEmpty()?QString{}:root+"/modes.json";
 }
-QByteArray encode(const Config &c) {
+QJsonArray points(const oasis_curve::Points &values) {
+    QJsonArray result;
+    for (int value:values) result.append(value);
+    return result;
+}
+bool readPoints(const QJsonArray &values,oasis_curve::Points &out) {
+    if (values.size()!=qsizetype(out.size())) return false;
+    for (size_t i=0;i<out.size();++i) out[i]=values.at(qsizetype(i)).toInt(-1);
+    return true;
+}
+QByteArray encode(const Config &c,bool legacy=false) {
     QJsonObject powers,curves;
     QJsonArray modes;
     for (auto i=c.powers.cbegin();i!=c.powers.cend();++i)
         powers[i.key()]=QJsonObject{{"fedora",i->fedora},{"ac",i->amdAc},{"battery",i->amdBattery},{"nvidia",i->nvidia}};
     for (auto i=c.curves.cbegin();i!=c.curves.cend();++i) curves[i.key()]=curve::toJson(i.value());
-    for (const auto &m:c.modes)
-        modes.append(QJsonObject{{"energy",m.power},{"cooling",m.fan},{"programs",QJsonArray::fromStringList(m.programs)},
+    for (const auto &m:c.modes) {
+        QJsonObject item{{"energy",m.power},{"cooling",m.fan},{"programs",QJsonArray::fromStringList(m.programs)},
             {"network",m.network},{"switch",m.switchWifi},{"wifi",m.wifi.toString(QUuid::WithoutBraces)},
-            {"probe",m.probe},{"guard",m.guard}});
-    return QJsonDocument(QJsonObject{{"schema",schema},{"powers",powers},{"curves",curves},{"modes",modes},
+            {"probe",m.probe},{"guard",m.guard}};
+        if (!legacy) {
+            item["oasis"]=QJsonValue::Null;
+            if (m.oasis) item["oasis"]=QJsonObject{{"target",m.oasis->target},{"preset",m.oasis->preset},
+                {"fan",points(m.oasis->curve.fan)},{"pump",points(m.oasis->curve.pump)}};
+        }
+        modes.append(item);
+    }
+    return QJsonDocument(QJsonObject{{"schema",legacy?1:schema},{"powers",powers},{"curves",curves},{"modes",modes},
         {"fallback",c.fallback},{"automatic",c.automatic}}).toJson(QJsonDocument::Compact);
 }
 }
+std::optional<oasis_curve::Curve> preset(const QString &key) {
+    using namespace oasis_curve::limits;
+    if (key=="balanced") return oasis_curve::Curve{};
+    if (key=="quiet") return oasis_curve::Curve{quietFan,quietPump};
+    if (key=="early") return oasis_curve::Curve{earlyFan,earlyPump};
+    return {};
+}
+QString externalLabel(const QString &key) {
+    if (key=="balanced") return ui::tr("Ausgeglichen","Balanced");
+    if (key=="quiet") return ui::tr("Leise","Quiet");
+    if (key=="early") return ui::tr("Früh kühlen","Early cooling");
+    if (key=="custom") return ui::tr("Eigene Kurve","Custom curve");
+    return ui::tr("Unverändert","Unchanged");
+}
 QString name(int kind) {
     if (kind==Balanced) return ui::tr("Ausgeglichen","Balanced");
-    if (kind==Performance) return "Performance";
+    if (kind==Saving) return ui::tr("Energiesparen","Power saver");
     return "Gamer";
 }
 Config defaults() {
@@ -43,7 +76,7 @@ Config defaults() {
               {"Energiesparen",{"power-saver",{},{} }}};
     c.curves={{"Gaming",curve::gaming()},{"Leise",curve::quiet()},{"Früh kühlen",curve::early()}};
     c.modes[Balanced].power="Ausgeglichen";
-    c.modes[Performance].power="Performance";
+    c.modes[Saving].power="Energiesparen";
     auto &gamer=c.modes[Gamer];
     gamer.power="Performance";
     gamer.programs={"steam","PathOfExileSteam.exe"};
@@ -60,7 +93,7 @@ QSet<QString> wanted(const Config &c) {
     return result;
 }
 int choose(const Config &c,const QSet<QString> &found) {
-    for (int i=Gamer;i>=Balanced;--i)
+    for (const auto i:order)
         for (const auto &p:c.modes[i].programs) if (found.contains(apps::key(p))) return i;
     return c.fallback;
 }
@@ -79,6 +112,12 @@ bool valid(const Config &c) {
     for (const auto &m:c.modes) {
         if (!c.powers.contains(m.power) || (!m.fan.isEmpty() && !c.curves.contains(m.fan)) ||
             m.programs.size()>maxPrograms || (m.switchWifi && !m.network) || m.switchWifi==m.wifi.isNull()) return false;
+        if (m.oasis) {
+            const auto &o=*m.oasis;
+            constexpr auto prefix=oasis_panel::savedSelector;
+            if (!o.target.startsWith(prefix) || !lct::validId(o.target.mid(prefix.size())) ||
+                !oasis_curve::valid(o.curve) || (o.preset!="custom" && preset(o.preset)!=o.curve)) return false;
+        }
         for (const auto &p:m.programs) {
             if (!apps::validExecutable(p) || assigned.contains(apps::key(p))) return false;
             assigned.insert(apps::key(p));
@@ -104,7 +143,8 @@ std::optional<Config> load() {
     if (bytes.size()>maxBytes || bytes.size()!=state.st_size || f.error()!=QFileDevice::NoError) return {};
     const auto json=QJsonDocument::fromJson(bytes).object();
     const auto modes=json["modes"].toArray();
-    if (modes.size()!=Count || json["schema"]!=schema) return {};
+    const bool legacy=json["schema"]==1;
+    if (modes.size()!=Count || (!legacy && json["schema"]!=schema)) return {};
     Config c;
     c.fallback=json["fallback"].toInt(-1);
     c.automatic=json["automatic"].toBool();
@@ -123,10 +163,26 @@ std::optional<Config> load() {
         c.modes[i]={m["energy"].toString(),m["cooling"].toString(),m["programs"].toVariant().toStringList(),
                     m["network"].toBool(),m["switch"].toBool(),m["probe"].toBool(),m["guard"].toBool(),
                     QUuid(m["wifi"].toString())};
+        if (!legacy && !m["oasis"].isNull()) {
+            const auto o=m["oasis"].toObject();
+            External entry{o["target"].toString(),o["preset"].toString(),{}};
+            if (!readPoints(o["fan"].toArray(),entry.curve.fan) ||
+                !readPoints(o["pump"].toArray(),entry.curve.pump)) return {};
+            c.modes[i].oasis=entry;
+        }
     }
     // Require an exact schema including booleans. Missing or coerced fields
     // must not turn a broken file into permission to operate hardware.
-    if (!valid(c) || QJsonDocument::fromJson(encode(c)).object()!=json) return {};
+    if (!valid(c) || QJsonDocument::fromJson(encode(c,legacy)).object()!=json) return {};
+    if (legacy) {
+        // The middle disk slot used to default to Performance. Do not silently
+        // approve a new power profile or tie breaker for an existing rule.
+        auto &saving=c.modes[Saving];
+        const bool changed=saving.power=="Performance" && c.powers.contains("Energiesparen");
+        if (changed) saving.power="Energiesparen";
+        if ((changed && (c.fallback==Saving || !saving.programs.isEmpty())) ||
+            (!saving.programs.isEmpty() && !c.modes[Balanced].programs.isEmpty())) c.automatic=false;
+    }
     return c;
 }
 bool save(const Config &before,const Config &next) {

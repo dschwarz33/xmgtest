@@ -216,6 +216,17 @@ Page::Page(std::shared_ptr<netdiag::Feed> feed,QWidget *parent)
     nearby_=stat(center::Icon::Chart,ui::tr("Nahe am Scanende","Near scan end"),"#dae4ef");
     nearby_->setToolTip(ui::tr("Spitzen bis eine Sekunde vor oder nach dem Ende eines Scans.",
                                "Spikes within one second of scan completion."));
+    auto *monitorRow=new QHBoxLayout;
+    measure_=new QCheckBox(ui::tr("Router live messen","Measure router live"));
+    measure_->setObjectName("liveRouter");
+    measure_->setToolTip(ui::tr("Nur bei offenem Tab · bis zu ein Ping pro Sekunde zum lokalen Router.",
+                                "While this tab is open · up to one ping per second to the local router."));
+    monitorRow->addWidget(measure_);
+    monitor_=center::label({},"sub");
+    monitor_->setWordWrap(true);
+    monitorRow->addWidget(monitor_,1);
+    box->addLayout(monitorRow);
+    connect(measure_,&QCheckBox::toggled,this,[this]{refresh();});
     auto *card=new QFrame;
     card->setObjectName("box");
     auto *inside=new QVBoxLayout(card);
@@ -273,7 +284,7 @@ Page::Page(std::shared_ptr<netdiag::Feed> feed,QWidget *parent)
     auto *options=new QHBoxLayout;
     probe_->setToolTip(probe_->text());
     guard_->setToolTip(guard_->text());
-    probe_->setText(ui::tr("Router-Latenz messen","Measure router latency"));
+    probe_->setText(ui::tr("Router im aktiven Profil messen","Measure router during active profile"));
     guard_->setText(ui::tr("Zusätzliche WLAN-Scans begrenzen","Limit extra Wi-Fi scans"));
     options->addWidget(probe_);
     options->addWidget(guard_);
@@ -338,8 +349,19 @@ Page::Page(std::shared_ptr<netdiag::Feed> feed,QWidget *parent)
 Page::~Page() {shutdown();}
 void Page::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
+    timer_->start();
     refresh();
     loadProfiles();
+}
+void Page::hideEvent(QHideEvent *event) {
+    stopPreview();
+    if (!worker_) timer_->stop();
+    QWidget::hideEvent(event);
+}
+void Page::stopPreview() {
+    if (ticket_) feed_->stopGateway(std::exchange(ticket_,0));
+    preview_={};
+    link_={};
 }
 void Page::loadProfiles() {
     if (!feed_ || listing_ || closing_ || busy_ || stopping_) return;
@@ -406,6 +428,7 @@ void Page::flushDraft() {
     draftFailed_=store.status()!=QSettings::NoError || load(true)!=draft;
 }
 void Page::begin(const Options &options) {
+    stopPreview();
     approved_=options;
     worker_=std::make_unique<Worker>(options,feed_);
     timer_->start();
@@ -458,6 +481,7 @@ void Page::toggle() {
 void Page::shutdown() {
     if (closing_) return;
     closing_=true;
+    stopPreview();
     if (worker_) worker_->stop();
     flushDraft();
 }
@@ -470,6 +494,7 @@ bool Page::reserveModes() {
         stopping_=true;
         worker_->stop();
     }
+    stopPreview();
     reserved_=true;
     refresh();
     return true;
@@ -526,6 +551,57 @@ QJsonObject Page::consoleStatus() const {
             {"uncertain",s.uncertain},{"log_error",s.logError}};
 }
 
+void Page::showMetrics(const Status &snapshot,bool live,bool idle,qint64 now) {
+    const bool foreground=feed_ && idle && !closing_ && !stopping_ && isVisible() && !window()->isMinimized();
+    const auto link=foreground?feed_->localLink():netdiag::LocalLink{};
+    measure_->setVisible(idle && bool(feed_));
+    const bool ping=foreground && link.gateway && !link.connection.isEmpty() && measure_->isChecked();
+    if (!foreground || link.epoch!=link_.epoch || link.connection!=link_.connection || (!ping && ticket_)) {
+        stopPreview();
+        preview_.reset(now,link.lastScanMs);
+    }
+    link_=link;
+    netdiag::GatewayBatch batch;
+    if (ping) {
+        if (!ticket_) ticket_=feed_->startGateway(link.connection);
+        if (ticket_) {
+            batch=feed_->takeGateway(ticket_);
+            // A stop from diagnostics revokes our ticket. Never undo that stop.
+            if (!batch.owned) {
+                ticket_=0;
+                QSignalBlocker block(measure_);
+                measure_->setChecked(false);
+            }
+        }
+    }
+    if (foreground && link.epoch)
+        (void)preview_.observe(now,QDateTime::currentMSecsSinceEpoch(),link.lastScanMs,batch.replies);
+    const auto &m=live?snapshot.metrics:preview_.metrics();
+    const bool valid=live || (foreground && link.epoch);
+    const bool measured=valid && m.lastReplyMs>=0;
+    const bool fresh=live?freshRouter(snapshot,now):batch.running && measured && now>=m.lastReplyMs &&
+        now-m.lastReplyMs<=limits::fresh.count();
+    const bool scanned=valid && (m.scanKnown || m.scans>0);
+    const QString missing=QStringLiteral("—");
+    latency_->setText(fresh?QString::number(m.latencyMs,'f',1)+" ms":missing);
+    counts_->setText(scanned?QString::number(m.scans):missing);
+    spikes_->setText(measured?QString::number(m.spikes):missing);
+    nearby_->setText(scanned && measured?QString::number(m.nearby):missing);
+    QStringList hints;
+    if (live) hints<<ui::tr("Seit Profilstart","Since profile start");
+    else if (!valid) hints<<ui::tr("Warte auf eine aktive Verbindung","Waiting for an active connection");
+    else hints<<ui::tr("Nur in diesem Tab · kein Profilwechsel","This tab only · no profile changes");
+    if (valid && !fresh) {
+        if (!live && !link.gateway) hints<<ui::tr("Kein lokaler Router erkannt","No local router detected");
+        else if (!live && link.connection.isEmpty()) hints<<ui::tr("Verbindung nicht bestätigt","Unconfirmed connection");
+        else if (live?!approved_.probe:!measure_->isChecked()) hints<<ui::tr("Router-Messung aus","Router measurement off");
+        else if (live?!snapshot.probing:!ticket_) hints<<ui::tr("Messung belegt oder nicht verfügbar","Probe busy or unavailable");
+        else hints<<ui::tr("Noch keine aktuelle Routerantwort","No recent router reply");
+    }
+    if (valid && !scanned) hints<<(!live && !link.wifi?ui::tr("Kein WLAN","No Wi-Fi"):
+        ui::tr("Noch kein WLAN-Scan gemeldet","No Wi-Fi scan reported yet"));
+    monitor_->setText(hints.join("  ·  "));
+}
 void Page::refresh() {
     const auto snapshot=worker_?worker_->status():last_;
     const bool running=worker_ && !snapshot.finished;
@@ -534,7 +610,7 @@ void Page::refresh() {
     if (snapshot.finished && worker_ && !busy_) {
         worker_.reset();
         stopping_=false;
-        timer_->stop();
+        if (!isVisible()) timer_->stop();
     }
     const auto draft=worker_?approved_:selection();
     const bool edit=feed_ && !reserved_ && !worker_ && !closing_ && !stopping_;
@@ -605,15 +681,7 @@ void Page::refresh() {
     if (snapshot.uncertain) warnings<<ui::tr("Profilwechsel unbestätigt. WLAN prüfen.","Profile switch unconfirmed. Check Wi-Fi.");
     notice_->setText(warnings.join(" "));
     notice_->setVisible(!warnings.isEmpty());
-    const auto &m=snapshot.metrics;
-    const bool fresh=live && freshRouter(snapshot,now);
-    latency_->setText(fresh?QString::number(m.latencyMs,'f',1)+" ms":ui::tr("k. A.","n/a"));
-    const auto unavailable=ui::tr("k. A.","n/a");
-    const bool scanned=live && (m.scanKnown || m.scans>0);
-    const bool measured=live && m.lastReplyMs>=0;
-    counts_->setText(scanned?QString::number(m.scans):unavailable);
-    spikes_->setText(measured?QString::number(m.spikes):unavailable);
-    nearby_->setText(scanned && measured?QString::number(m.nearby):unavailable);
+    showMetrics(snapshot,live,!running || (snapshot.phase==Phase::Waiting && !snapshot.game && !outdated),now);
     if (last_.events!=snapshot.events) {
         // Reuse the visible tail of the bounded journal. An unseen batch
         // or a new worker may replace the whole history.
