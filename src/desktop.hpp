@@ -32,6 +32,8 @@ public:
     explicit DesktopTray(QWidget *window);
     void start(bool login);
     bool available() const;
+    [[nodiscard]] bool messagesAvailable() const;
+    [[nodiscard]] bool notify(const QString &title,const QString &message);
     // Never strand a hidden application if the shell has no tray.
     static bool hideOnClose(bool enabled,bool present,bool explicitQuit,bool sessionEnd) {
         return enabled && present && !explicitQuit && !sessionEnd;

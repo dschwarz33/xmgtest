@@ -12,8 +12,8 @@ inline constexpr std::array order{Gamer,Balanced,Saving};
 inline constexpr int maxPrograms=apps::maxRules;
 // Upper bound in bytes for profiles, curves, approvals and executable names.
 inline constexpr int maxBytes=128*1024;
-// Schema 2 added OASIS. Schema 3 preserves an explicit per-mode return choice.
-inline constexpr int oasisSchema=2,schema=3;
+// File revisions introducing OASIS, per-mode return and all-app matching.
+inline constexpr int oasisSchema=2,returnSchema=3,schema=4;
 // Sentinel distinct from all persisted mode indices. Follow the global default.
 inline constexpr int useDefault=-1;
 struct External {
@@ -39,6 +39,7 @@ struct Mode {
     QUuid wifi;
     std::optional<External> oasis{};
     int after=useDefault;
+    bool requireAll=false;
     bool operator==(const Mode &) const=default;
 };
 struct Config {

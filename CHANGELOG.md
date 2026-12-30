@@ -1,5 +1,11 @@
 # Versionsverlauf
 
+## 0.30.0
+
+- **Gamer Modus** zeigt zuerst die drei Modi. Darunter bestimmst du, ob eine der ausgewählten Apps oder alle zusammen den Gamer-Modus auslösen. Nach Spielende gilt genau ein Rückkehrmodus. War bisher Gamer selbst der Standard, wähle unter **Sonst** Ausgeglichen oder Energiesparen und schalte die Automatik erneut ein.
+- **OASIS** bündelt Geräteauswahl, Kühlkurven und Beleuchtung. Du kannst eigene Profile speichern und einen Kurvenstart beim Öffnen der App gesondert freigeben. Firmware und Übertragungen findest du im **Protokoll**.
+- **Einstellungen → Mitteilungen** bietet optionale Desktop-Hinweise für thermische Begrenzungen. Reine Strom- und Leistungsgrenzen bleiben stumm.
+
 ## 0.29.0
 
 - **Gamer Modus → Übersicht** zeigt für jede Regel die Apps, den aktiven Modus und die Rückkehr nach dem Beenden. Wähle zum Beispiel Gamer für dein Spiel und danach Energiesparen. Mit **Regeln testen** siehst du die Wirkung vor dem Einschalten.

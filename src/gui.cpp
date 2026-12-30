@@ -29,6 +29,7 @@
 #include "healthview.hpp"
 #include "coolingpage.hpp"
 #include "desktop.hpp"
+#include "notice_page.hpp"
 #include "language.hpp"
 #include "runview.hpp"
 #include <QFutureWatcher>
@@ -163,6 +164,7 @@ class Dashboard final:public QMainWindow {
     bool curveAlias=false;
     RunView *benchmark;
     SettingsPage *settings;
+    NoticePage *notices_;
     CoolingPage *performance;
     DesktopTray *tray=nullptr;
     bool explicitQuit=false;
@@ -251,6 +253,7 @@ public:
 #endif
         energy=new EnergyPage(control->profilePage());
         settings=new SettingsPage(curvePage->loginOptions());
+        notices_=new NoticePage;
         control->editFedora=[this]{energy->showTuned();};
         control->inspectFedora=[this]{energy->showDetails();};
         energy->openDiagnostics=[this]{shell_->go("system");};
@@ -278,8 +281,12 @@ public:
         shell_->add(Group::Diagnostics,"network",ui::tr("Netzwerk","Network"),netView);
         shell_->add(Group::Diagnostics,"system","System",systemPage);
         shell_->add(Group::Benchmark,"benchmark","Benchmark",benchmark);
-        shell_->add(Group::Oasis,"oasis","OASIS",control->oasisPage());
-        shell_->add(Group::Settings,"settings",ui::tr("Einstellungen","Settings"),settings);
+        auto *oasis=control->oasisPage();
+        shell_->add(Group::Oasis,"oasis",ui::tr("Übersicht","Overview"),oasis);
+        shell_->add(Group::Oasis,"oasis-log",ui::tr("Protokoll","Log"),oasis->logPage());
+        oasis->logPage()->show();
+        shell_->add(Group::Settings,"settings",ui::tr("Allgemein","General"),settings);
+        shell_->add(Group::Settings,"notifications",ui::tr("Mitteilungen","Notifications"),notices_);
         shell_->go("dashboard");
         if (!previewMode) {
             home_->updater()->pendingWork=[this]{
@@ -296,6 +303,12 @@ public:
             connect(tray,&DesktopTray::settings,this,[this]{shell_->go("settings");restore();});
             connect(tray,&DesktopTray::quit,this,&Dashboard::quitApp);
             connect(tray,&DesktopTray::availabilityChanged,settings,&SettingsPage::setTrayAvailable);
+            notices_->notify=[this](const QString &title,const QString &message){
+                return !shutdown.started() && tray && tray->notify(title,message);
+            };
+            connect(tray,&DesktopTray::availabilityChanged,notices_,[this]{
+                notices_->setAvailable(tray && tray->messagesAvailable());
+            });
             tray->start(login);
             energy->pinCooling=[this]{return monitor.pinCooling(curvePage->currentOwner());};
             energy->bindRules(control,[this](const curve::Curve &config,quint64 token) {
@@ -360,6 +373,7 @@ public:
         });
         connect(shell_,&center::Shell::changed,this,[this,syncStartup] {
             curveAlias=false;
+            if (currentPage()=="notifications") notices_->setAvailable(tray && tray->messagesAvailable());
             if (currentPage()=="settings") {
                 syncStartup(autostart());
                 curvePage->syncLogin();
@@ -674,6 +688,7 @@ private:
         benchmark->previewSample(d);
         curvePage->sample(visible);
         monitor.acknowledgeSample(sampledBootMs);
+        if (tray && localSession && current) notices_->observe(visible);
         checkLogin(visible);
         if (tray) {
             const bool blockNew=confirmingClose || loginCheck.pending() || curvePage->transitioning();

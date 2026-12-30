@@ -160,7 +160,7 @@ public:
     QColor led;
     QString effect;
     Preview() {
-        setMinimumSize(previewWidth,previewHeight);
+        setMinimumSize(minimumPreviewWidth,previewHeight);
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
     }
 private:

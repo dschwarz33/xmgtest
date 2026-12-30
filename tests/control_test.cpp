@@ -148,7 +148,9 @@ int main(int argc,char **argv) {
         qFatal("Fehlender Schalter %s",qPrintable(name));
     };
     auto *scan=button("Bluetooth-Suche"), *reload=button("Lokal neu laden");
-    auto *remember=button("Verbinden …"), *forget=button("Vergessen …");
+    auto *remember=page->findChild<QPushButton *>("oasisRemember");
+    auto *forget=page->findChild<QPushButton *>("oasisForget");
+    assert(remember && forget);
     auto *apply=button("Werte senden …"), *probe=button("Verbinden");
     auto *device=page->findChild<QComboBox *>("oasisDevices");
     auto done=[&] {

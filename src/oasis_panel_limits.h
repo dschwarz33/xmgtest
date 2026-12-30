@@ -22,6 +22,8 @@ inline constexpr std::array retryPeriods{15s,45s,120s,300s};
 inline constexpr int initialFlowCode=1;
 // Absolute maximum lifetime of a confirmed firmware/flow sample, including suspend.
 inline constexpr auto validFor=60s;
+// Limit unattended startup to the first minute, including suspend time.
+inline constexpr auto startupWindow=60s;
 // Query flow when no new curve targets have been needed during this interval.
 inline constexpr auto monitorPeriod=20s;
 // Three missed 500 ms monitor deliveries must prevent further curve writes.
@@ -48,4 +50,6 @@ inline constexpr int dialWidth=172,dialHeight=150,dialStart=220,dialSpan=260,dia
 inline constexpr std::array colors{"#5be5c2","#56bafa","#786af6","#d479f9","#fa7298","#ff9358","#ffce68","#f0f8ff"};
 // Logical dimensions for the LED preview, drawn as a vector at the actual device scale.
 inline constexpr int previewWidth=310,previewHeight=250;
+// Leave space for the colour controls in the compact sidebar layout.
+inline constexpr int minimumPreviewWidth=210;
 }

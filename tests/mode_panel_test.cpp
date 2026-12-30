@@ -6,6 +6,7 @@
 #include "energypage.hpp"
 #include "gaming_page.hpp"
 #include "mode_panel.hpp"
+#include "oasis_profiles.hpp"
 #include "mode_edit.hpp"
 #include "telemetry.hpp"
 #include <QApplication>
@@ -118,13 +119,16 @@ int main(int argc,char **argv) {
     device.finished(lookup,{{"action","saved"},{"ok",true},{"saved",true},{"id",id},
                             {"model","LCT22002"},{"label","LCT22002 · …:AB:CD"}});
     assert(device.modeTarget()=="saved:"+id);
+    const oasis_curve::Profiles presets{{"Abend",*modes::preset("quiet")}};
+    assert(oasis_curve::saveProfiles({},presets));
     ModePanel panel(&energy,&cooling,&network,true,&device);
     panel.show();
     panel.start();
     assert(!panel.reserved() && !panel.automatic());
     auto *fallback=panel.findChild<QComboBox *>("modeFallback");
-    assert(fallback->itemData(0).toInt()==modes::Gamer && fallback->currentData().toInt()==modes::Balanced &&
-           fallback->itemData(2).toInt()==modes::Saving);
+    assert(fallback->count()==2 && fallback->findData(modes::Gamer)<0 &&
+           fallback->currentData()==modes::Balanced && fallback->itemData(1)==modes::Saving);
+    assert(panel.findChild<QPushButton *>("editMode2")->mapTo(&panel,QPoint{}).y()<fallback->mapTo(&panel,QPoint{}).y());
     QString saved;
     auto *power=modes::editPower(&panel,modes::defaults(),{},false,[&](const QString &key){saved=key;});
     assert(power && power==QApplication::activeModalWidget());
@@ -138,13 +142,14 @@ int main(int argc,char **argv) {
     auto *dialog=QApplication::activeModalWidget();
     assert(dialog);
     auto *oasis=dialog->findChild<QComboBox *>("modeOasis");
-    assert(oasis && oasis->count()==5 && oasis->currentIndex()==0);
+    assert(oasis && oasis->count()==6 && oasis->currentIndex()==0);
     QCoreApplication::processEvents();
     auto *form=dialog->findChild<QFormLayout *>();
     assert(form);
     const auto *caption=form->labelForField(oasis);
     assert(caption && caption->isVisible() && caption->width()>=caption->minimumSizeHint().width());
-    oasis->setCurrentIndex(oasis->findData("quiet"));
+    assert(oasis->findData("quiet")>=0);
+    oasis->setCurrentIndex(oasis->findData("profile/Abend"));
     dialog->findChild<QComboBox *>("modePower")->setCurrentText("Work");
     auto *wifi=dialog->findChild<QComboBox *>("modeWifi");
     waitFor([&]{return wifi->count()==2;});
@@ -157,6 +162,8 @@ int main(int argc,char **argv) {
     }
     auto *apps=dialog->findChild<QListWidget *>("modePrograms");
     waitFor([&]{return !apps->findItems("mode_panel_test",Qt::MatchExactly).empty();});
+    auto *self=apps->findItems("mode_panel_test",Qt::MatchExactly).first();
+    assert(self->data(Qt::AccessibleDescriptionRole).toString()=="Beim Öffnen aktiv");
     for (int i=0;i<apps->count();++i) {
         auto *item=apps->item(i);
         item->setCheckState(item->text()=="mode_panel_test"?Qt::Checked:Qt::Unchecked);
@@ -171,7 +178,8 @@ int main(int argc,char **argv) {
     auto config=modes::load();
     assert(config && config->modes[modes::Gamer].power=="Work");
     const auto &external=config->modes[modes::Gamer].oasis;
-    assert(external && external->target==device.modeTarget() && external->curve==*modes::preset("quiet"));
+    assert(oasis_curve::saveProfiles(presets,{}) && modes::load()==config);
+    assert(external && external->preset=="profile/Abend" && external->target==device.modeTarget() && external->curve==*modes::preset("quiet"));
     assert(config->modes[modes::Gamer].programs==QStringList{"mode_panel_test"});
     assert(!config->modes[modes::Gamer].network && config->modes[modes::Gamer].wifi.isNull());
     auto *preview=panel.findChild<QPushButton *>("modePreview");
@@ -241,7 +249,7 @@ int main(int argc,char **argv) {
     auto *sheet=QApplication::activeModalWidget();
     assert(sheet && !sheet->findChild<QComboBox *>("modeWifi"));
     auto *after=sheet->findChild<QComboBox *>("modeAfter");
-    assert(after && after->findData(modes::Gamer)<0);
+    assert(after && after->count()==2 && after->findData(modes::Gamer)<0);
     after->setCurrentIndex(after->findData(modes::Saving));
     auto *steam=sheet->findChild<QListWidget *>("modePrograms")->findItems("steam",Qt::MatchExactly).first();
     QCoreApplication::processEvents();
@@ -256,6 +264,10 @@ int main(int argc,char **argv) {
     }
     assert(steam->checkState()==Qt::Checked);
     assert(sheet->findChild<QLabel *>("ruleSentence")->text().contains("nach Spielende"));
+    auto *condition=sheet->findChild<QComboBox *>("modeCondition");
+    assert(condition && condition->isEnabled());
+    condition->setCurrentIndex(condition->findData(true));
+    assert(sheet->findChild<QLabel *>("ruleSentence")->text().contains("Alle 2 Apps"));
     sheet->close();
     assert(modes::load()==setup);
     editRule->click();
@@ -273,17 +285,30 @@ int main(int argc,char **argv) {
     after->setCurrentIndex(after->findData(modes::Saving));
     assert(sheet->findChild<QLabel *>("ruleSentence")->text().contains("Energiesparen"));
     save(sheet)->click();
-    setup.modes[modes::Gamer].after=modes::Saving;
+    setup.fallback=modes::Saving;
     setup.modes[modes::Gamer].programs={exe};
-    assert(modes::load()==setup && panel.findChild<QLabel *>("ruleAfter2")->text()=="Energiesparen");
+    assert(modes::load()==setup && fallback->currentData()==modes::Saving);
     panel.resize(680,900);
     QCoreApplication::processEvents();
     assert(editRule->accessibleName().contains(exe) && editRule->text().contains(QChar(0x2026)));
     panel.resize(1600,900);
     QCoreApplication::processEvents();
     assert(editRule->text()==exe);
+    // Keep the test process alive throughout. The second application alone
+    // should determine both edges of an all-of rule, even across a reload.
+    editRule->click();
+    sheet=QApplication::activeModalWidget();
+    list=sheet->findChild<QListWidget *>("modePrograms");
+    waitFor([&]{return !list->findItems("mode_panel_test",Qt::MatchExactly).empty();});
+    list->findItems("mode_panel_test",Qt::MatchExactly).first()->setCheckState(Qt::Checked);
+    condition=sheet->findChild<QComboBox *>("modeCondition");
+    condition->setCurrentIndex(condition->findData(true));
+    save(sheet)->click();
+    setup.modes[modes::Gamer].programs.append("mode_panel_test");
+    setup.modes[modes::Gamer].requireAll=true;
+    assert(modes::load()==setup && editRule->accessibleName().contains(" und "));
     answer(automatic,QMessageBox::Yes);
-    waitFor([&]{return panel.activeName()=="Ausgeglichen";});
+    waitFor([&]{return panel.activeName()=="Energiesparen";});
     assert(!editRule->isEnabled());
     QProcess child;
     child.start(path,{"--wait-for-input"});
@@ -299,16 +324,17 @@ int main(int argc,char **argv) {
     automatic->click();
     waitFor([&]{return !panel.reserved();});
     assert(!energy.ruleActive() && modes::load()==setup);
-    // Moving the last application also clears the former rule's return
-    // target. Nothing on disk changes until the new selection is saved.
+    // Moving an app out of a pair reduces the old rule to a single match.
+    // Nothing on disk changes until the new selection is saved.
+    panel.findChild<QPushButton *>("moreRules")->click();
     panel.findChild<QPushButton *>("editRule0")->click();
     sheet=QApplication::activeModalWidget();
     auto *target=sheet->findChild<QListWidget *>("modePrograms");
     target->findItems(exe,Qt::MatchExactly).first()->setCheckState(Qt::Checked);
     assert(modes::load()==setup);
     save(sheet)->click();
-    setup.modes[modes::Gamer].programs.clear();
-    setup.modes[modes::Gamer].after=modes::useDefault;
+    setup.modes[modes::Gamer].programs={"mode_panel_test"};
+    setup.modes[modes::Gamer].requireAll=false;
     setup.modes[modes::Balanced].programs={exe};
     assert(modes::load()==setup);
     panel.shutdown();

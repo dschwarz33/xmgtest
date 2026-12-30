@@ -1,4 +1,5 @@
 #include "oasis_curve_editor.hpp"
+#include "oasis_profiles.hpp"
 #include "curve_autosave.h"
 #include "oasis_curve_view_limits.h"
 #include "language.hpp"
@@ -28,35 +29,6 @@ QString series(const Points &points) {
     QStringList text;
     for (const int n:points) text.append(QString::number(n));
     return text.join(QStringLiteral("  ·  "));
-}
-
-QJsonArray encode(const Points &points) {
-    QJsonArray array;
-    for (const int n:points) array.append(n);
-    return array;
-}
-
-bool decode(const QJsonValue &value,Points &points) {
-    const auto array=value.toArray();
-    if (array.size()!=static_cast<qsizetype>(points.size())) return false;
-    for (std::size_t i=0;i<points.size();++i)
-        points[i]=array.at(static_cast<qsizetype>(i)).toInt(-1);
-    return true;
-}
-
-QJsonObject encodePair(const Curve &value) {
-    if (!valid(value)) return {};
-    return {{"version",limits::fileVersion},{"temperatures",encode(limits::temperatures)},
-            {"fan",encode(value.fan)},{"pump",encode(value.pump)}};
-}
-
-std::optional<Curve> decodePair(const QJsonObject &data) {
-    Curve value;
-    if (data.size()!=view::fileFields || data.value("version").toInt()!=limits::fileVersion ||
-        data.value("temperatures")!=encode(limits::temperatures) ||
-        !decode(data.value("fan"),value.fan) || !decode(data.value("pump"),value.pump) ||
-        !valid(value)) return {};
-    return value;
 }
 
 class Plot final : public QWidget {
@@ -306,10 +278,12 @@ class Editor::State final : public QObject {
             if (history.size()>=limits::undoDepth) history.pop_front();
             history.push_back(draft);
         }
+        const bool changed=draft!=next;
         draft=next;
         autosave->edit(draft);
         refresh();
         showHint();
+        if (changed) emit owner->draftChanged();
     }
     void editPoint(bool pumpChannel,std::size_t index,int value,bool remember) {
         Curve next=draft;
@@ -431,6 +405,11 @@ public:
         showHint();
     }
     Curve curve() const {return overlay.value_or(draft);}
+    void load(const Curve &value) {
+        if (locked || overlay || !valid(value)) return;
+        plot->clearSelection();
+        edit(value);
+    }
     void setOverlay(std::optional<Curve> value) {
         if (value && (!locked || !valid(*value))) return;
         overlay=value;
@@ -451,6 +430,7 @@ public:
 
 Editor::Editor(QWidget *parent) : QWidget(parent),d(std::make_unique<State>(this)) {}
 Editor::~Editor()=default;
+void Editor::loadProfile(const Curve &value) {d->load(value);}
 Curve Editor::curve() const {return d->curve();}
 QString Editor::summary() const {
     const auto value=curve();

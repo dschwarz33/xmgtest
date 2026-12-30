@@ -19,6 +19,9 @@ public:
     };
     explicit OasisPanel(QWidget *parent,Host host);
     ~OasisPanel() override;
+    // The shell reparents this page into the top-level OASIS group.
+    QWidget *logPage() const;
+    void setModePriority(bool enabled);
     void ready(bool available,bool reloadable);
     void dispatched(const QStringList &request);
     void finished(const QStringList &request,const QJsonObject &reply);
@@ -34,6 +37,7 @@ public:
     [[nodiscard]] QJsonObject consoleStatus() const;
     QLabel *feedback() const;
 private:
+    [[nodiscard]] bool startChecked(const QString &target,const oasis_curve::Curve &curve,bool forMode);
     class State;
     std::unique_ptr<State> d;
 };

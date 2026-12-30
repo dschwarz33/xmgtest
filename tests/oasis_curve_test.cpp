@@ -1,4 +1,5 @@
 #include "oasis_curve_editor.hpp"
+#include "oasis_profiles.hpp"
 #include "curve_autosave.h"
 #include "oasis_curve_view_limits.h"
 #include "oasis_protocol.hpp"
@@ -228,6 +229,41 @@ void pointer(QWidget *plot,QEvent::Type type,int duty) {
     QApplication::sendEvent(plot,&event);
 }
 
+void savedProfiles(const QTemporaryDir &folder) {
+    const Curve quiet{limits::quietFan,limits::quietPump};
+    const Profiles day{{"Tag",{}}},night{{"Nacht",quiet}};
+    assert(savedDraftMatches({}) && !savedDraftMatches(quiet));
+    assert(profiles()==Profiles{} && startup()==Startup{});
+    assert(!saveProfiles({},{{" Leer ",{}}}));
+    assert(!saveProfiles({},{{QString(maxProfileChars+1,'x'),{}}}));
+    Profiles many;
+    for (int i=0;i<=maxProfiles;++i) many[QString::number(i)]=quiet;
+    assert(!saveProfiles({},many));
+    auto invalid=quiet;
+    invalid.pump.back()=0;
+    assert(!saveProfiles({},{{"Ungueltig",invalid}}));
+    std::barrier start(2);
+    bool first=false,second=false;
+    {
+        std::jthread a([&]{start.arrive_and_wait();first=saveProfiles({},day);});
+        std::jthread b([&]{start.arrive_and_wait();second=saveProfiles({},night);});
+    }
+    assert(first!=second && profiles()==(first?day:night));
+    const auto current=profiles();
+    assert(current && !saveProfiles({},day) && saveProfiles(*current,{}));
+    const Startup next{"saved:"+QString(32,'b'),quiet};
+    assert(!saveStartup({},{next.target,invalid}));
+    assert(saveStartup({},next) && !saveStartup({},{}) && startup()==next);
+    assert(saveStartup(next,{}));
+    for (const auto *name:{"oasis-start.json","oasis-profiles.json"}) {
+        QFile broken(folder.filePath("KeyTempControl/"+QString(name)));
+        assert(broken.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        assert(broken.write("{")==1);
+    }
+    assert(!profiles() && !startup());
+    assert(!saveProfiles({},day) && !saveStartup({},next));
+}
+
 void concurrentDrafts() {
     using namespace ktc::curve_draft;
     const File file("test-concurrent.json");
@@ -359,6 +395,7 @@ void editor(const QTemporaryDir &folder) {
     waitFor(next,"nicht gespeichert");
     assert(Editor{}.curve().fan==limits::quietFan);
     const auto refuseInvalid=[&] {
+        assert(!savedDraftMatches({}));
         Editor unsafe;
         assert(unsafe.curve()==Curve{});
         unsafe.findChild<QPushButton *>("oasisCurveEarly")->click();
@@ -407,5 +444,6 @@ int main(int argc,char **argv) {
     qualityAndContinuity();
     rateAndFilter();
     concurrentDrafts();
+    savedProfiles(folder);
     editor(folder);
 }

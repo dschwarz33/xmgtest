@@ -28,7 +28,8 @@ private:
     enum class State { Idle, Releasing, Preparing, Starting, Running };
     class RuleButton;
     struct Tile {
-        QLabel *energy,*fans,*external,*wifi,*after,*state;
+        QLabel *energy,*fans,*external,*wifi,*after=nullptr,*state;
+        QWidget *rule;
         QPushButton *use,*edit;
         RuleButton *apps;
     };
@@ -58,8 +59,8 @@ private:
     State state_=State::Idle;
     modes::Config config_;
     std::array<Tile,modes::Count> tiles_{};
-    QLabel *status_,*trigger_;
-    QPushButton *automatic_,*legacy_,*preview_;
+    QLabel *status_,*trigger_,*priority_;
+    QPushButton *automatic_,*legacy_,*preview_,*extra_;
     bool previewing_=false;
     QComboBox *fallback_;
     QTimer tick_;

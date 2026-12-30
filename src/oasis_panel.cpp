@@ -1,6 +1,7 @@
 #include "oasis_panel.hpp"
 #include "oasis_panel_limits.h"
 #include "oasis_preferences.hpp"
+#include "oasis_profile_bar.hpp"
 #include <QCheckBox>
 #include "oasis_visual.hpp"
 #include "oasis_feedback.hpp"
@@ -22,7 +23,7 @@
 #include <QSet>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QTabWidget>
+#include <utility>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -147,7 +148,20 @@ class OasisPanel::State final {
     friend class OasisPanel;
     bool modeOwned=false;
     oasis_curve::Curve approved;
-    QTabWidget *tabs=new QTabWidget;
+    QWidget *journal=nullptr;
+    oasis_curve::ProfileBar *profiles=nullptr;
+    QCheckBox *startupBox=new QCheckBox;
+    std::optional<oasis_curve::Startup> consent;
+    const Stamp opened=Stamp::now();
+    bool firstLookup=true,startupPending=false,startupActive=false,modePriority=false;
+    // The startup deadline applies through the first outgoing target pair.
+    bool awaitingFirstWrite=false;
+    [[nodiscard]] bool matchesDraft() const;
+    [[nodiscard]] bool authorized() const;
+    [[nodiscard]] bool revokeStartup();
+    void changeStartup(bool enable);
+    void setupDevice(QVBoxLayout *root);
+    void setupCooling(QVBoxLayout *root);
     QComboBox *devices=new QComboBox;
     QLabel *identity=caption({},"heading"),*firmware,*meter,*transfer,*mode;
     QPushButton *reload,*probe,*forget,*scan,*remember,*apply,*start,*stop;
@@ -260,6 +274,8 @@ QJsonObject OasisPanel::State::consoleStatus() const {
                     {"flow_ok",QJsonValue::Null},{"connection_retained",QJsonValue::Null},
                     {"last_write",QJsonValue::Null}};
     out["auto_connect"]=autoLink && loaded && !changing && phase!=Phase::Closed;
+    out["curve_autostart"]=matchesDraft() && !changing && phase!=Phase::Closed;
+    out["curve_pending"]=startupPending;
     out["connecting"]=action=="connect" || action=="remember";
     out["auto_paused"]=autoLink && blockedLink;
     out["connected"]=QJsonValue::Null;
@@ -290,10 +306,7 @@ QJsonObject OasisPanel::State::consoleStatus() const {
     return out;
 }
 
-void OasisPanel::State::build() {
-    auto *root=new QVBoxLayout(panel);
-    root->setContentsMargins(4,8,4,0);
-    root->setSpacing(8);
+void OasisPanel::State::setupDevice(QVBoxLayout *root) {
     auto *connection=new QFrame;
     connection->setObjectName("box");
     auto *card=new QVBoxLayout(connection);
@@ -303,9 +316,9 @@ void OasisPanel::State::build() {
     root->addWidget(connection);
     top->addWidget(identity,1);
     autoBox->setObjectName("oasisAutoConnect");
-    autoBox->setText(ui::tr("Automatisch per Bluetooth verbinden","Auto-connect via Bluetooth"));
-    autoBox->setToolTip(ui::tr("Nur diese OASIS suchen und verbinden. Pumpe, Lüfter und LED bleiben unverändert.",
-                               "Find and connect only this OASIS. Pump, fan and LED remain unchanged."));
+    autoBox->setText(ui::tr("Automatisch verbinden","Auto-connect"));
+    autoBox->setToolTip(ui::tr("Nur mit dieser OASIS verbinden. Für Kurven ist eine eigene Freigabe nötig.",
+                               "Connect only to this OASIS. Curves require separate approval."));
     top->addWidget(autoBox);
     top->addWidget(probe=new QPushButton(ui::tr("Verbinden","Connect")));
     probe->setObjectName("oasisConnect");
@@ -313,55 +326,111 @@ void OasisPanel::State::build() {
     devices->setObjectName("oasisDevices");
     devices->setPlaceholderText(ui::tr("Eigene OASIS auswählen","Select your OASIS"));
     top->addWidget(devices,2);
-    top->addWidget(remember=new QPushButton(ui::tr("Verbinden …","Connect …")));
+    top->addWidget(remember=new QPushButton(ui::tr("Gerät koppeln …","Link device …")));
     remember->setObjectName("oasisRemember");
     scan->setObjectName("oasisSearch");
     manage->setText(ui::tr("Geräteoptionen","Device options"));
     manage->setCheckable(true);
     top->addWidget(manage);
+    auto *details=new QHBoxLayout;
+    card->addLayout(details);
+    details->addWidget(linkState,1);
+    linkState->setObjectName("oasisConnectionState");
+    details->addWidget(caption(ui::tr("Durchfluss","Flow")));
+    details->addWidget(meter=caption({},"oasisFlow"));
+    meter->setWordWrap(false);
     auto *options=new QHBoxLayout;
     card->addLayout(options);
-    options->addWidget(linkState,1);
-    linkState->setObjectName("oasisConnectionState");
+    options->addStretch();
     options->addWidget(reload=new QPushButton(ui::tr("Lokal neu laden","Reload saved device")));
-    options->addWidget(forget=new QPushButton(ui::tr("Vergessen …","Forget …")));
-    auto *strip=new QHBoxLayout;
-    root->addLayout(strip);
-    firmware=tile(strip,ui::tr("Gerät  /  Firmware","Device  /  firmware"),"oasisFirmware");
-    meter=tile(strip,ui::tr("Durchfluss","Flow"),"oasisFlow");
-    transfer=tile(strip,ui::tr("Letzter Stellbefehl","Last command"),"oasisDelivery");
-    mode=tile(strip,ui::tr("Kühlkurven","Cooling curves"),"oasisMode");
-    tabs->setObjectName("oasisTabs");
-    root->addWidget(tabs,1);
-    auto *overview=new QWidget;
-    auto *layout=new QVBoxLayout(overview);
+    options->addWidget(forget=new QPushButton(ui::tr("Gerät entkoppeln …","Unlink device …")));
+    forget->setObjectName("oasisForget");
+    note->setObjectName("oasisNote");
+    card->addWidget(note);
+}
+void OasisPanel::State::setupCooling(QVBoxLayout *root) {
+    auto *cooling=new QFrame;
+    cooling->setObjectName("box");
+    auto *layout=new QVBoxLayout(cooling);
+    layout->setContentsMargins(14,10,14,12);
+    root->addWidget(cooling);
+    auto *row=new QHBoxLayout;
+    row->addWidget(caption(ui::tr("Kühlkurven","Cooling curves"),"heading"));
+    row->addSpacing(8);
+    row->addWidget(mode=caption({},"oasisMode"),1);
+    startupBox->setObjectName("oasisCurveStartup");
+    startupBox->setText(ui::tr("Kurven beim App-Start","Start curves with app"));
+    row->addWidget(startupBox);
+    row->addWidget(start=new QPushButton);
+    row->addWidget(stop=new QPushButton);
+    start->setObjectName("oasisStart");
+    stop->setObjectName("oasisStop");
+    layout->addLayout(row);
+    layout->addWidget(profiles=new oasis_curve::ProfileBar(editor));
+    layout->addWidget(editor);
+    auto *manual=new QPushButton(ui::tr("Manuelle Vorgaben","Manual targets"));
+    manual->setObjectName("oasisManual");
+    manual->setCheckable(true);
+    auto *bottom=new QHBoxLayout;
+    bottom->addWidget(manual);
+    bottom->addStretch();
+    saveState->setObjectName("oasisSaveState");
+    saveState->setToolTip(ui::tr("Manuelle Vorgaben und Beleuchtung werden lokal gespeichert.",
+                                 "Manual targets and lighting are saved locally."));
+    bottom->addWidget(saveState);
+    layout->addLayout(bottom);
+    auto *controls=new QWidget;
+    auto *body=new QVBoxLayout(controls);
+    body->setContentsMargins(0,0,0,0);
     auto *dials=new QHBoxLayout;
     dials->addWidget(fan,1);
     dials->addWidget(pump,1);
-    layout->addLayout(dials,1);
-    auto *row=new QHBoxLayout;
-    row->addWidget(caption(ui::tr("Vorgaben für die externe OASIS. Eine Übertragung bestätigt keine Drehzahl.",
-                                  "Targets for the external OASIS. A transfer does not verify RPM.")),1);
-    row->addWidget(apply=new QPushButton(ui::tr("Werte senden …","Send targets …")));
-    layout->addLayout(row);
-    tabs->addTab(overview,ui::tr("Übersicht","Overview"));
-    tabs->addTab(lighting,ui::tr("Beleuchtung","Lighting"));
-    tabs->addTab(editor,ui::tr("Kühlkurven","Cooling curves"));
-    tabs->addTab(log,ui::tr("Protokoll","Log"));
-    auto *bottom=new QHBoxLayout;
-    saveState->setObjectName("oasisSaveState");
-    bottom->addWidget(saveState);
-    saveState->setToolTip(ui::tr("Vorgaben werden lokal gespeichert. Das Gerät erhält sie erst nach Bestätigung.",
-                                 "Targets are saved locally. Sending requires confirmation."));
-    bottom->addWidget(note,1);
-    bottom->addWidget(start=new QPushButton);
-    bottom->addWidget(stop=new QPushButton);
-    start->setObjectName("oasisStart");
-    stop->setObjectName("oasisStop");
-    note->setObjectName("oasisNote");
-    root->addLayout(bottom);
-    connect(tabs,&QTabWidget::currentChanged,panel,[this]{refresh();});
+    body->addLayout(dials);
+    auto *sendRow=new QHBoxLayout;
+    sendRow->addWidget(caption(ui::tr("Die Übertragung bestätigt keine Drehzahl.",
+                                      "A transfer does not verify RPM.")),1);
+    sendRow->addWidget(apply=new QPushButton(ui::tr("Werte senden …","Send targets …")));
+    body->addLayout(sendRow);
+    layout->addWidget(controls);
+    controls->hide();
+    connect(manual,&QPushButton::toggled,controls,&QWidget::setVisible);
+}
+void OasisPanel::State::build() {
+    auto *root=new QVBoxLayout(panel);
+    root->setContentsMargins(4,8,4,0);
+    root->setSpacing(10);
+    setupDevice(root);
+    setupCooling(root);
+    auto *light=new QFrame;
+    light->setObjectName("box");
+    auto *layout=new QVBoxLayout(light);
+    layout->addWidget(caption(ui::tr("Beleuchtung","Lighting"),"heading"));
+    layout->addWidget(lighting);
+    root->addWidget(light);
+    root->addStretch();
+
+    journal=new QWidget(panel);
+    journal->hide();
+    auto *body=new QVBoxLayout(journal);
+    body->setContentsMargins(4,8,4,0);
+    auto *strip=new QHBoxLayout;
+    body->addLayout(strip);
+    firmware=tile(strip,ui::tr("Gerät  /  Firmware","Device  /  firmware"),"oasisFirmware");
+    transfer=tile(strip,ui::tr("Letzter Stellbefehl","Last command"),"oasisDelivery");
+    body->addWidget(log,1);
+
     connect(manage,&QPushButton::toggled,panel,[this]{refresh();});
+    connect(startupBox,&QCheckBox::clicked,panel,[this](bool on){changeStartup(on);});
+    connect(editor,&oasis_curve::Editor::draftChanged,panel,[this]{
+        if (phase==Phase::Closed) return;
+        startupPending=false;
+        if (device.bound() && consent && consent->target==device.target && !matchesDraft()) {
+            if (revokeStartup())
+                mark(Level::Info,ui::tr("Kurve geändert. Autostart erneut freigeben.",
+                                        "Curve changed. Approve startup again."));
+            refresh();
+        }
+    });
     connect(autoBox,&QCheckBox::clicked,panel,[this](bool on){autoChanged(on);});
     connect(reload,&QPushButton::clicked,panel,[this]{
         if (reloadable && phase==Phase::Off) request({"oasis","saved"});
@@ -410,8 +479,7 @@ void OasisPanel::State::refresh() {
     else if (blockedLink)
         linkState->setText(ui::tr("Bitte am Gerät prüfen und erneut verbinden.","Check the unit and reconnect manually."));
     else if (linked)
-        linkState->setText(ui::tr("Verbunden · Die Kurven werden in XMG Thermik berechnet.",
-                                  "Connected · XMG Thermik calculates the curves."));
+        linkState->setText(ui::tr("Bluetooth verbunden","Bluetooth connected"));
     else if (autoLink && retry.delaySeconds())
         linkState->setText(ui::tr("Verbindung ausstehend · Neuer Versuch nach %1 s.",
                                   "Connection pending · Retry after %1 s.").arg(retry.delaySeconds()));
@@ -430,7 +498,18 @@ void OasisPanel::State::refresh() {
     lighting->editable(editable,open && trusted());
     apply->setEnabled(open && trusted());
     editor->setLocked(!idle);
-    start->setVisible(tabs->currentWidget()==editor && idle);
+    profiles->setLocked(!idle);
+    profiles->setVisible(!modeOwned);
+    const bool saved=matchesDraft();
+    startupBox->setChecked(saved);
+    startupBox->setEnabled(idle && (saved || (consent && !modePriority && open && autoLink && canStart())));
+    startupBox->setToolTip(modePriority?ui::tr("Die Modusautomatik hat Vorrang.","Automatic modes take priority."):
+        !consent?ui::tr("Freigabe nicht lesbar. Einstellungen prüfen.","Cannot read approval. Check settings."):
+        saved?ui::tr("Nur für dieses Gerät und diese Kurven. Zum Ändern zuerst stoppen.",
+                     "Only for this device and these curves. Stop before editing."):
+        ui::tr("Automatisch verbinden aktivieren. Normaler Durchfluss und frische Temperaturen sind erforderlich.",
+               "Enable auto-connect. Normal flow and fresh temperatures are required."));
+    start->setVisible(idle);
     start->setText(initialStart()?ui::tr("Pumpe starten und Kurven senden …","Start pump and send curves …"):
                                 ui::tr("Kühlkurven senden …","Send cooling curves …"));
     start->setEnabled(open && (canStart() || initialStart()));
@@ -448,7 +527,7 @@ void OasisPanel::State::refresh() {
         monitoring=starting || running;
         if (host.monitoring) host.monitoring(monitoring);
     }
-    mode->setText(running?ui::tr("Aktiv","Active"):starting?ui::tr("Prüfe Durchfluss","Checking flow"):
+    mode->setText(running?(modeOwned?ui::tr("Modus aktiv","Mode active"):ui::tr("Aktiv","Active")):starting?ui::tr("Prüfe Durchfluss","Checking flow"):
                   stopping?ui::tr("Warte auf Antwort","Awaiting reply"):ui::tr("Aus","Off"));
     const auto color=running?ink(Level::Info):"#c2d7e3";
     if (mode->property("color").toString()!=color) {
@@ -471,12 +550,78 @@ void OasisPanel::State::saveTargets() {
     saveState->setText(rgb==next.rgb?ui::tr("Lokal gespeichert","Saved locally"):
                                         ui::tr("Farbe unvollständig","Incomplete colour"));
 }
+bool OasisPanel::State::matchesDraft() const {
+    return autoLink && device.bound() && consent && consent->target==device.target &&
+           consent->curve==editor->curve();
+}
+bool OasisPanel::State::authorized() const {
+    // Re-read consent only at handoffs, including immediately before each write.
+    return matchesDraft() && !blockedLink && !modePriority &&
+           (!awaitingFirstWrite || opened.current(startupWindow)) && oasis_panel::approved(device.target) &&
+           oasis_curve::startup()==consent && oasis_curve::savedDraftMatches(consent->curve);
+}
+bool OasisPanel::State::revokeStartup() {
+    startupPending=false;
+    if (!device.bound() || !consent || consent->target!=device.target) return true;
+    if (!oasis_curve::saveStartup(*consent,{})) {
+        consent.reset();
+        mark(Level::Error,ui::tr("Kurven-Autostart konnte nicht gelöscht werden. Vor Neustart prüfen.",
+                                 "Could not remove curve startup approval. Check before restarting."));
+        return false;
+    }
+    consent=oasis_curve::Startup{};
+    return true;
+}
+void OasisPanel::State::changeStartup(bool enable) {
+    startupPending=false;
+    if (phase!=Phase::Off) {refresh();return;}
+    if (!enable) {
+        if (revokeStartup()) mark(Level::Info,ui::tr("Kurven-Autostart aus.","Curve startup disabled."));
+        refresh();
+        return;
+    }
+    if (!consent || modePriority || !ready() || !autoLink || !canStart()) {refresh();return;}
+    const oasis_curve::Startup next{device.target,editor->curve()};
+    const auto previous=*consent;
+    phase=Phase::Confirming;
+    refresh();
+    const auto msg=device.label+"\n\n"+editor->summary()+"\n\n"+
+        ui::tr("Diese Kurven künftig beim Start von XMG Thermik automatisch senden? "
+               "Nur freigeben, wenn die OASIS angeschlossen, befüllt, entlüftet und dicht bleibt. "
+               "Normaler Durchfluss und frische Temperaturen sind erforderlich. "
+               "Beim Stoppen bleiben die letzten Vorgaben am Gerät.",
+               "Send these curves automatically when XMG Thermik starts? "
+               "Only approve if the OASIS will remain connected, filled, bled and leak-free. "
+               "Normal flow and fresh temperatures are required. Stopping leaves the last targets on the unit.");
+    QMessageBox dialog(QMessageBox::Question,ui::tr("Kurven-Autostart","Curve startup"),msg,
+                       QMessageBox::Yes|QMessageBox::Cancel,panel);
+    dialog.setDefaultButton(QMessageBox::Cancel);
+    dialog.setTextFormat(Qt::PlainText);
+    const bool yes=dialog.exec()==QMessageBox::Yes;
+    if (phase==Phase::Closed) return;
+    if (yes) {
+        if (phase==Phase::Confirming && available && canStart() && autoLink && !modePriority &&
+            device.target==next.target && editor->curve()==next.curve &&
+            oasis_panel::approved(next.target) && oasis_curve::savedDraftMatches(next.curve) &&
+            oasis_curve::saveStartup(previous,next)) {
+            consent=next;
+            mark(Level::Info,ui::tr("Beim nächsten App-Start werden diese Kurven geprüft.",
+                                    "These curves will be checked when the app next starts."));
+        } else {
+            mark(Level::Warning,ui::tr("Keine neue Freigabe. Gerät, Temperaturen und Einstellungen prüfen.",
+                                       "No new approval. Check device, temperatures and settings."));
+        }
+    }
+    if (phase==Phase::Confirming) phase=Phase::Off;
+    refresh();
+}
 void OasisPanel::State::autoChanged(bool enable) {
     if (!device.bound() || phase!=Phase::Off || (enable && !ready())) {
         autoBox->setChecked(autoLink);
         return;
     }
     // A withdrawn consent takes immediate effect even if persistence fails.
+    const bool cleared=enable || revokeStartup();
     autoLink=false;
     retry.reset();
     if (!approve(device.target,enable)) {
@@ -485,7 +630,7 @@ void OasisPanel::State::autoChanged(bool enable) {
     } else {
         autoLink=enable;
         if (!enable) linkRequested=false;
-        mark(Level::Info,enable?
+        if (cleared) mark(Level::Info,enable?
             ui::tr("Bluetooth-Suche für diese OASIS aktiv. Keine automatische Pumpenfreigabe.",
                    "Bluetooth discovery enabled for this OASIS. The pump will not start automatically."):
             ui::tr("Weitere Verbindungsversuche aus. Die aktuelle Verbindung kann bestehen bleiben.",
@@ -503,6 +648,7 @@ void OasisPanel::State::connectSaved(bool automatic) {
         return;
     }
     if (!automatic) {
+        startupPending=false;
         blockedLink=false;
         retry.reset();
     }
@@ -548,6 +694,8 @@ void OasisPanel::State::bind(Identity value,bool known) {
     writeBootMs=-1;
     forgetReading();
     device=std::move(value);
+    startupPending=false;
+    consent=device.bound()?oasis_curve::startup():std::nullopt;
     retry.reset();
     linkRequested=false;
     blockedLink=false;
@@ -610,6 +758,7 @@ void OasisPanel::State::request(const QStringList &args) {
 void OasisPanel::State::prompt(const QStringList &args,const QString &title,const QString &text,
                                 const std::function<bool()> &unchanged) {
     if (!ready() || !host.reserve(args)) return;
+    startupPending=false;
     const auto selected=device;
     QMessageBox dialog(QMessageBox::Question,title,text,QMessageBox::Yes|QMessageBox::Cancel,panel);
     dialog.setDefaultButton(QMessageBox::Cancel);
@@ -638,9 +787,9 @@ void OasisPanel::State::select() {
 }
 void OasisPanel::State::remove() {
     if (!device.bound()) return;
-    prompt({"oasis","forget",device.target,"--apply"},ui::tr("OASIS vergessen","Forget OASIS"),
-           ui::tr("Lokale Zuordnung für %1 entfernen? Die OASIS läuft unverändert weiter.",
-                  "Remove the saved binding for %1? The OASIS continues unchanged.").arg(device.label),
+    prompt({"oasis","forget",device.target,"--apply"},ui::tr("OASIS entkoppeln","Unlink OASIS"),
+           ui::tr("%1 aus XMG Thermik entfernen? Das Gerät läuft weiter. Bluetooth-Kopplungen im System bleiben erhalten.",
+                  "Unlink %1 from XMG Thermik? The device keeps running. System Bluetooth pairings are kept.").arg(device.label),
            []{return true;});
 }
 void OasisPanel::State::send(bool led) {
@@ -661,6 +810,7 @@ void OasisPanel::State::send(bool led) {
            [&]{return trusted() && (!led || lighting->valid()) && draft()==values;});
 }
 void OasisPanel::State::activate() {
+    startupPending=false;
     const bool manual=initialStart();
     if (!ready() || (!canStart() && !manual)) return;
     const auto target=device;
@@ -708,6 +858,7 @@ void OasisPanel::State::activate() {
 }
 void OasisPanel::State::halt(Level level,const QString &why) {
     if (phase!=Phase::Starting && phase!=Phase::Running && phase!=Phase::Confirming) return;
+    startupActive=awaitingFirstWrite=false;
     phase=flight.isEmpty()?Phase::Off:Phase::Stopping;
     controller.reset();
     if (modeOwned) {
@@ -841,7 +992,12 @@ void OasisPanel::State::radio(const QStringList &args,const QJsonObject &reply,c
     if (!normal) detail+=". "+ui::tr("OASIS prüfen.","Check OASIS.");
     if (!ok) detail+=" "+ui::tr("Vor dem nächsten Senden Verbindung prüfen.","Check connection before sending again.");
     else if (!retained) detail+=". "+ui::tr("Für Kurven zuerst verbinden.","Connect before starting curves.");
-    mark(level,detail,!stable);
+    if (!stable) log->append(level,detail);
+    if (!write) {
+        if (ok && normal && retained) detail.clear();
+        else detail.remove(" · "+result.firmware);
+    }
+    mark(level,detail,false);
     if (!reply["meter_error"].toString().isEmpty()) note->setToolTip(reply["meter_error"].toString());
     if (!ok) {
         // Even a complete write can be followed by a failed meter query.
@@ -851,7 +1007,10 @@ void OasisPanel::State::radio(const QStringList &args,const QJsonObject &reply,c
     } else if (!normal) {
         halt(Level::Warning,ui::tr("Normaler Durchfluss fehlt.","Normal flow not confirmed."));
     } else if (phase==Phase::Starting && (action=="watch" || action=="set")) {
-        if (!canStart() || editor->curve()!=approved) {
+        if (startupActive && !authorized()) {
+            halt(Level::Warning,ui::tr("Freigabe für diese Kurven fehlt oder Startzeit abgelaufen.",
+                                       "Curve approval missing or startup window expired."));
+        } else if (!canStart() || editor->curve()!=approved) {
             halt(Level::Warning,ui::tr("Keine aktuelle Temperatur oder Kurve geändert.","Temperature stale or curves changed."));
         } else {
             phase=Phase::Running;
@@ -871,20 +1030,24 @@ void OasisPanel::State::receive(const QStringList &args,const QJsonObject &reply
     }
     const auto identityReply=binding(reply);
     if (action=="saved" || action=="forget") {
+        const bool opening=std::exchange(firstLookup,false) && action=="saved";
         const bool empty=reply["saved"]==false && !reply.contains("id");
         if (!ok || !(empty || (action=="saved" && identityReply.bound()))) {
             bind({},false);
             failed(reply,ui::tr("Zuordnung konnte nicht geprüft werden. Lokal neu laden.","Could not verify binding. Reload locally."));
             return;
         }
+        if (action=="forget") (void)revokeStartup();
         if (action=="forget" && autoLink && !approve(device.target,false))
             log->append(Level::Warning,ui::tr("Einstellung für altes Gerät konnte nicht entfernt werden.",
                                               "Could not clear previous device preference."));
         bind(identityReply,true);
-        mark(Level::Info,device.bound()?ui::tr("Gespeichert. „Verbinden“ prüft Firmware und Durchfluss.",
-                                               "Assigned locally. Check connection to request firmware and flow."):
-              ui::tr("Eigene OASIS einschalten und suchen.","Switch on your own OASIS and scan."),
-              action=="forget");
+        startupPending=opening && !modePriority && opened.current(startupWindow) && matchesDraft();
+        if (action=="forget")
+            mark(Level::Info,ui::tr("Gerät aus XMG Thermik entfernt.","Device unlinked from XMG Thermik."));
+        else if (modePriority && matchesDraft())
+            mark(Level::Info,ui::tr("Die Modusautomatik verwaltet die Kurven.","Automatic modes manage the curves."),false);
+        else note->clear();
         return;
     }
     const bool remembering=action=="remember";
@@ -915,6 +1078,7 @@ void OasisPanel::State::finished(const QStringList &args,const QJsonObject &repl
     linkAttempt=false;
     receive(args,reply);
     if (action=="connect" || action=="remember" || action=="watch") {
+        if (!reconnect || !trusted() || !retained || flow!=lct::flowNormal) startupPending=false;
         if (trusted() && retained) {
             retry.reset();
             if (action=="connect" || action=="remember") {
@@ -981,6 +1145,15 @@ void OasisPanel::State::update(const QJsonObject &sample,bool allowCommands) {
     }
     if (changed) refresh();
     if (phase!=Phase::Running) {
+        if (startupPending && (!opened.current(startupWindow,current) || !matchesDraft() || blockedLink))
+            startupPending=false;
+        if (startupPending && allowCommands && ready() && flight.isEmpty() && canStart()) {
+            startupPending=false;
+            const auto request=*consent;
+            if (!panel->startChecked(request.target,request.curve,false))
+                mark(Level::Warning,ui::tr("Kurven-Autostart verworfen.","Curve startup discarded."));
+            return;
+        }
         maintainLink(allowCommands);
         return;
     }
@@ -999,16 +1172,24 @@ void OasisPanel::State::update(const QJsonObject &sample,bool allowCommands) {
     const QStringList args{"oasis","curve",device.target,QString::number(proposed->fan),
                            QString::number(proposed->pump),QString::number(sampled),"--apply"};
     if (!host.reserve(args)) return;
+    if (startupActive && !authorized()) {
+        halt(Level::Warning,ui::tr("Freigabe für diese Kurven fehlt oder Startzeit abgelaufen.",
+                                   "Curve approval missing or startup window expired."));
+        host.release();
+        return;
+    }
     if (phase!=Phase::Running || !canStart() || device.target!=args[targetIndex]) {
         host.release();
         return;
     }
+    awaitingFirstWrite=false;
     controller.sent(*proposed,current.boot);
     host.dispatch();
 }
 void OasisPanel::State::shutdown() {
     if (phase==Phase::Closed) return;
     const bool active=phase!=Phase::Off;
+    startupActive=awaitingFirstWrite=startupPending=false;
     phase=Phase::Closed;
     if (draftTimer.isActive()) saveTargets();
     selectionExpiry.stop();
@@ -1020,6 +1201,17 @@ void OasisPanel::State::shutdown() {
 }
 OasisPanel::OasisPanel(QWidget *parent,Host host):QWidget(parent),d(std::make_unique<State>(this,std::move(host))) {}
 OasisPanel::~OasisPanel()=default;
+QWidget *OasisPanel::logPage() const {return d->journal;}
+void OasisPanel::setModePriority(bool enabled) {
+    if (d->modePriority==enabled || d->phase==State::Phase::Closed) return;
+    d->modePriority=enabled;
+    if (enabled) {
+        d->startupPending=false;
+        if (d->startupActive)
+            d->halt(Level::Info,ui::tr("Die Modusautomatik hat Vorrang.","Automatic modes take priority."));
+    }
+    d->refresh();
+}
 void OasisPanel::ready(bool available,bool reloadable) {d->availability(available,reloadable);}
 void OasisPanel::dispatched(const QStringList &args) {d->dispatched(args);}
 void OasisPanel::finished(const QStringList &args,const QJsonObject &reply) {d->finished(args,reply);}
@@ -1030,28 +1222,36 @@ QString OasisPanel::modeTarget() const {
 oasis_curve::Curve OasisPanel::draft() const {return d->editor->curve();}
 bool OasisPanel::modeOwned() const {return d->modeOwned;}
 bool OasisPanel::startMode(const QString &target,const oasis_curve::Curve &curve) {
+    d->startupPending=false;
+    return startChecked(target,curve,true);
+}
+bool OasisPanel::startChecked(const QString &target,const oasis_curve::Curve &curve,bool forMode) {
     using Phase=State::Phase;
+    const auto allowed=[&] {
+        return forMode || (d->opened.current(startupWindow) && d->editor->curve()==curve && d->authorized());
+    };
     // Never initiate a connection or the code-1 pump startup from an app rule.
     // The existing controller owns flow validation and every subsequent write.
     if (!d->ready() || !d->flight.isEmpty() || !d->canStart() || !oasis_curve::valid(curve) ||
-        target.isEmpty() || modeTarget()!=target) return false;
+        target.isEmpty() || modeTarget()!=target || !allowed()) return false;
     d->phase=Phase::Confirming;
     if (!d->host.reserve({"oasis","watch",target})) {
         d->phase=Phase::Off;
         d->refresh();
         return false;
     }
-    if (d->phase!=Phase::Confirming || !d->canStart() || modeTarget()!=target) {
+    if (d->phase!=Phase::Confirming || !d->canStart() || modeTarget()!=target || !allowed()) {
         if (d->phase==Phase::Confirming) d->phase=Phase::Off;
         d->host.release();
         return false;
     }
     d->approved=curve;
-    d->modeOwned=true;
+    d->modeOwned=forMode;
+    d->startupActive=d->awaitingFirstWrite=!forMode;
     d->phase=Phase::Starting;
     d->controller.reset();
     d->editor->setLocked(true);
-    d->editor->setOverlay(curve);
+    if (forMode) d->editor->setOverlay(curve);
     d->refresh();
     d->host.dispatch();
     return true;

@@ -1,6 +1,7 @@
 #include "mode_edit.hpp"
 #include "mode_rules.hpp"
 #include "oasis_panel.hpp"
+#include "oasis_profiles.hpp"
 #include "center_art.hpp"
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
@@ -207,13 +208,13 @@ void editRule(QWidget *parent,const Config &before,int index,std::function<void(
     const Form f(parent,tr("Automatik für ","Automation for ")+name(index));
     auto *picker=new RulePicker(before,index);
     f.rows->addRow(picker);
-    f.notice->setText(tr("Eine App genügt. Die Rückkehr gilt, wenn keine andere Regel mehr passt.",
-                         "One app is enough. The return applies when no other rule matches."));
+    f.notice->setText(tr("Die Rückkehr gilt, wenn keine andere Regel mehr passt.",
+                         "The return applies when no other rule matches."));
     f.dialog->resize(540,590);
     QObject::connect(f.save,&QPushButton::clicked,f.dialog,[=]{
         auto next=before;
         if (!picker->apply(next)) {
-            f.notice->setText(tr("Zu viele Anwendungen für diesen Modus.","Too many applications for this mode."));
+            f.notice->setText(tr("Anzahl der Apps und Rückkehrmodus prüfen.","Check the app count and return mode."));
             return;
         }
         f.commit(before,next,changed);
@@ -227,6 +228,7 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
     // The device identity and both curves are captured at dialog creation.
     const auto target=oasis?oasis->modeTarget():QString{};
     const auto draft=oasis?oasis->draft():oasis_curve::Curve{};
+    const auto library=oasis_curve::profiles().value_or(oasis_curve::Profiles{});
     auto *external=selection("modeOasis");
     external->addItem(tr("Unverändert","Unchanged"),QString{});
     if (current.oasis) {
@@ -235,6 +237,8 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
     }
     if (!target.isEmpty()) {
         for (const auto *key:{"balanced","quiet","early"}) external->addItem(externalLabel(key),key);
+        for (const auto &profile:library.keys())
+            external->addItem(tr("Eigenes Profil · ","My profile · ")+profile,oasis_curve::namedPrefix+profile);
         external->addItem(tr("Eigene Kurve übernehmen","Copy current curve"),"custom");
     }
     external->setEnabled(external->count()>1);
@@ -290,8 +294,8 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
     toggle();
     auto *picker=new RulePicker(before,index);
     f.applications->addWidget(picker);
-    f.notice->setText(tr("Eine App genügt. Wähle Steam nur, wenn der offene Client zählen soll.",
-                         "One app is enough. Select Steam only if the open client should count."));
+    f.notice->setText(tr("Die Regel prüft laufende Apps, auch im Hintergrund.",
+                         "Rules also match applications running in the background."));
     QObject::connect(f.save,&QPushButton::clicked,f.dialog,[=]{
         auto next=before;
         auto &m=next.modes[index];
@@ -306,7 +310,14 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
                                      "OASIS device or curve changed. Reopen this dialog."));
                 return;
             }
-            m.oasis=External{target,key,preset(key).value_or(draft)};
+            if (key.startsWith(oasis_curve::namedPrefix)) {
+                const auto profile=key.mid(oasis_curve::namedPrefix.size());
+                if (!library.contains(profile) || oasis_curve::profiles()!=library) {
+                    f.notice->setText(tr("OASIS-Profile geändert. Bitte erneut öffnen.","OASIS profiles changed. Reopen this dialog."));
+                    return;
+                }
+                m.oasis=External{target,key,library.value(profile)};
+            } else m.oasis=External{target,key,preset(key).value_or(draft)};
         }
         m.network=enabled->isChecked();
         if (m.network && wifi->currentIndex()<0) return;
@@ -315,7 +326,7 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
         m.probe=probe->isChecked();
         m.guard=guard->isChecked();
         if (!picker->apply(next)) {
-            f.notice->setText(tr("Zu viele Anwendungen für diesen Modus.","Too many applications for this mode."));
+            f.notice->setText(tr("Anzahl der Apps und Rückkehrmodus prüfen.","Check the app count and return mode."));
             return;
         }
         f.commit(before,next,changed);

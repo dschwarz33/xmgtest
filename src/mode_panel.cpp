@@ -17,6 +17,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScopedValueRollback>
+#include <algorithm>
 #include <utility>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -64,12 +65,13 @@ powermizer::Applied preparePower(const modes::Power &power,const std::shared_ptr
 // Keep its original filenames available to accessibility and for later expansion.
 class ModePanel::RuleButton final:public QPushButton {
 public:
-    void setApps(const QStringList &names,int mode) {
+    void setApps(const QStringList &names,int mode,bool all) {
+        join_=all?ui::tr(" und "," and "):ui::tr(" oder "," or ");
         apps_=names;
-        const auto title=names.isEmpty()?ui::tr("App auswählen …","Choose app …"):names.join(", ");
+        const auto title=names.isEmpty()?ui::tr("App auswählen …","Choose app …"):names.join(join_);
         setAccessibleName(ui::tr("Regel für ","Rule for ")+modes::name(mode)+" · "+title);
         setToolTip(names.isEmpty()?ui::tr("Apps und Rückkehr auswählen","Choose apps and return mode"):
-            names.join("\n").toHtmlEscaped());
+            title.toHtmlEscaped());
         fit();
     }
 private:
@@ -82,9 +84,9 @@ private:
         constexpr int paddingPx=38;
         const auto font=fontMetrics();
         const int room=std::max(0,width()-iconSize().width()-paddingPx);
-        auto caption=apps_.isEmpty()?ui::tr("App auswählen …","Choose app …"):apps_.join(", ");
+        auto caption=apps_.isEmpty()?ui::tr("App auswählen …","Choose app …"):apps_.join(join_);
         if (font.horizontalAdvance(caption)>room) {
-            const auto more=apps_.size()>1?QString("   +%1").arg(apps_.size()-1):QString{};
+            const auto more=apps_.size()>1?join_+QString("+%1").arg(apps_.size()-1):QString{};
             caption=font.elidedText(apps_.isEmpty()?caption:apps_.first(),Qt::ElideMiddle,
                                     std::max(0,room-font.horizontalAdvance(more)))+more;
         }
@@ -92,6 +94,7 @@ private:
         setText(caption.replace("&","&&"));
     }
     QStringList apps_;
+    QString join_;
 };
 
 ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network,bool local,OasisPanel *oasis)
@@ -106,7 +109,6 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
     legacy_->setVisible(energy->rules()->legacyRules());
     connect(legacy_,&QPushButton::clicked,energy,&EnergyPage::showProfiles);
     header->addWidget(legacy_);
-    auto *automation=card(page);
     page->addLayout(header);
     auto *cards=new QHBoxLayout;
     cards->setSpacing(13);
@@ -143,6 +145,7 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
         });
         connect(tile.use,&QPushButton::clicked,this,[this,i]{select(i);});
     }
+    auto *automation=card(page);
     auto *bar=new QHBoxLayout;
     bar->addWidget(center::symbol(Icon::App,QColor("#6ce9b8")));
     auto *title=text(ui::tr("Automatisch wechseln","Automatic switching"),"heading");
@@ -160,19 +163,27 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
     automatic_->setCheckable(true);
     bar->addWidget(automatic_);
     automation->addLayout(bar);
-    auto *rules=new QGridLayout;
-    rules->setHorizontalSpacing(16);
-    rules->setVerticalSpacing(6);
-    rules->setColumnStretch(0,5);
-    rules->setColumnStretch(2,3);
-    rules->setColumnStretch(4,3);
-    rules->addWidget(text(ui::tr("Wenn eine App läuft","When an app runs")),0,0);
-    rules->addWidget(text(ui::tr("Modus","Mode")),0,2);
-    rules->addWidget(text(ui::tr("Danach","Afterwards")),0,4);
-    int row=0;
+    fallback_=new QComboBox;
+    fallback_->setObjectName("modeFallback");
+    fallback_->setAccessibleName(ui::tr("Rückkehrmodus für Gamer","Return mode for Gamer"));
+    fallback_->setPlaceholderText(ui::tr("Bitte wählen","Select mode"));
+    for (int i:{modes::Balanced,modes::Saving}) fallback_->addItem(modes::name(i),i);
     for (int i:modes::order) {
-        ++row;
         auto &tile=tiles_[i];
+        tile.rule=new QWidget;
+        auto *rules=new QGridLayout(tile.rule);
+        rules->setContentsMargins(0,0,0,0);
+        rules->setHorizontalSpacing(12);
+        rules->setVerticalSpacing(6);
+        rules->setColumnStretch(0,6);
+        rules->setColumnStretch(2,3);
+        rules->setColumnStretch(4,4);
+        const int row=i==modes::Gamer?1:0;
+        if (row) {
+            rules->addWidget(text(ui::tr("Wenn diese Apps laufen","When these apps run")),0,0);
+            rules->addWidget(text(ui::tr("Dann","Then")),0,2);
+            rules->addWidget(text(ui::tr("Sonst","Otherwise")),0,4);
+        }
         tile.apps=new RuleButton;
         tile.apps->setObjectName(QString("editRule%1").arg(i));
         tile.apps->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
@@ -188,25 +199,25 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
         mode->addWidget(label,1);
         rules->addLayout(mode,row,2);
         rules->addWidget(center::symbol(Icon::Arrow,QColor("#8999ad"),16),row,3);
-        tile.after=center::label({});
-        tile.after->setObjectName(QString("ruleAfter%1").arg(i));
-        rules->addWidget(tile.after,row,4);
+        if (i==modes::Gamer) rules->addWidget(fallback_,row,4);
+        else {
+            tile.after=center::label({});
+            tile.after->setObjectName(QString("ruleAfter%1").arg(i));
+            rules->addWidget(tile.after,row,4);
+        }
+        automation->addWidget(tile.rule);
         connect(tile.apps,&QPushButton::clicked,this,[this,i]{
             if (reserved_ || closing_ || confirming_ || !valid_ || config_.automatic) return;
             modes::editRule(this,config_,i,[this]{reload();});
         });
     }
-    automation->addLayout(rules);
     auto *actions=new QHBoxLayout;
-    actions->addWidget(text(ui::tr("Standard","Default")));
-    fallback_=new QComboBox;
-    fallback_->setObjectName("modeFallback");
-    fallback_->setAccessibleName(ui::tr("Standard beim Start ohne passende App","Default on startup with no matching app"));
-    for (int i:modes::order) fallback_->addItem(modes::name(i),i);
-    actions->addWidget(fallback_);
-    actions->addSpacing(8);
-    actions->addWidget(text(ui::tr("Die erste passende Zeile gewinnt. Zurück nach zwei Prüfungen ohne Treffer.",
-                                   "First matching row wins. Return after two checks without a match.")),1);
+    extra_=new QPushButton;
+    extra_->setObjectName("moreRules");
+    extra_->setCheckable(true);
+    connect(extra_,&QPushButton::toggled,this,[this]{render();});
+    actions->addWidget(priority_=text({}),1);
+    actions->addWidget(extra_);
     automation->addLayout(actions);
     automation->addWidget(trigger_=text({},"plain"));
     trigger_->setObjectName("modeTrigger");
@@ -216,7 +227,9 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
     connect(fallback_,&QComboBox::activated,this,[this](int index){
         clearPreview();
         auto next=config_;
+        if (index<0 || index>=fallback_->count()) {render();return;}
         next.fallback=fallback_->itemData(index).toInt();
+        next.modes[modes::Gamer].after=modes::useDefault;
         if (!reserved_ && !closing_ && !config_.automatic && modes::save(config_,next)) config_=next;
         else status_->setText(ui::tr("Auswahl nicht gespeichert.","Selection not saved."));
         render();
@@ -232,7 +245,8 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
     reload();
 }
 void ModePanel::start() {
-    if (local_ && valid_ && config_.automatic && reserve()) scan();
+    if (!local_ || !valid_ || !config_.automatic) return;
+    if (reserve()) scan();
 }
 void ModePanel::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
@@ -254,6 +268,11 @@ QString ModePanel::activeName() const {
     return state_==State::Running ? modes::name(desired_) : QString{};
 }
 void ModePanel::render() {
+    if (oasis_ && local_) {
+        const bool usesOasis=std::any_of(config_.modes.begin(),config_.modes.end(),
+                                       [](const modes::Mode &mode){return mode.oasis.has_value();});
+        oasis_->setModePriority(valid_ && config_.automatic && usesOasis);
+    }
     const bool canEdit=valid_ && !reserved_ && !config_.automatic && !closing_;
     const bool live=local_ && valid_ && !closing_;
     for (int i=0;i<modes::Count;++i) {
@@ -264,9 +283,10 @@ void ModePanel::render() {
         t.fans->setText(m.fan.isEmpty()?ui::tr("Unverändert","Unchanged"):m.fan);
         t.external->setText(modes::externalLabel(m.oasis?m.oasis->preset:QString{}));
         t.wifi->setText(modes::networkLabel(m));
-        t.apps->setApps(m.programs,i);
+        t.rule->setVisible(i==modes::Gamer || !m.programs.isEmpty() || (canEdit && extra_->isChecked()));
+        t.apps->setApps(m.programs,i,m.requireAll);
         t.apps->setEnabled(canEdit);
-        t.after->setText(m.programs.isEmpty()?QStringLiteral("—"):modes::name(modes::returnMode(config_,i)));
+        if (t.after) t.after->setText(m.programs.isEmpty()?QStringLiteral("—"):modes::name(modes::returnMode(config_,i)));
         t.state->setText(current?(state_==State::Running?ui::tr("Aktiv","Active"):ui::tr("Wechsel …","Switching …")):QString{});
         t.use->setChecked(current);
         t.use->setText(current?(config_.automatic?(state_==State::Running?ui::tr("Automatisch aktiv","Automatic"):ui::tr("Wechsel läuft …","Switching …")):
@@ -277,7 +297,22 @@ void ModePanel::render() {
     legacy_->setEnabled(canEdit);
     trigger_->setVisible(!closing_ && !trigger_->text().isEmpty() && (automatic() || !reserved_));
     preview_->setEnabled(live && canEdit && !previewing_);
-    fallback_->setCurrentIndex(fallback_->findData(config_.fallback));
+    const auto target=modes::returnMode(config_,modes::Gamer);
+    fallback_->setCurrentIndex(fallback_->findData(target));
+    const bool other=!config_.modes[modes::Balanced].programs.isEmpty() || !config_.modes[modes::Saving].programs.isEmpty();
+    const bool empty=config_.modes[modes::Balanced].programs.isEmpty() || config_.modes[modes::Saving].programs.isEmpty();
+    extra_->setVisible(empty && canEdit);
+    extra_->setText(extra_->isChecked()?ui::tr("Leere Regeln ausblenden","Hide empty rules"):
+                                        ui::tr("+ Regel hinzufügen","+ Add rule"));
+    QString hint=other?ui::tr("Die erste passende Regel gilt. Rückkehr nach zwei Prüfungen ohne Treffer.",
+                               "The first match wins. Return after two checks without a match."):
+        ui::tr("Rückkehr nach zwei Prüfungen ohne Treffer.","Return after two checks without a match.");
+    if (config_.fallback!=target)
+        hint+=ui::tr(" Beim Start ohne App gilt bisher "," Current default at startup is ")+modes::name(config_.fallback)+".";
+    if (config_.fallback==modes::Gamer)
+        hint=ui::tr("Gamer war der Standard. Wähle unter „Sonst“ Ausgeglichen oder Energiesparen.",
+                    "Gamer was the default. Pick Balanced or Power saver under Otherwise.");
+    priority_->setText(hint);
     fallback_->setEnabled(canEdit);
     automatic_->setChecked(config_.automatic);
     automatic_->setText(config_.automatic?ui::tr("Automatik ausschalten","Disable automation"):ui::tr("Automatik einschalten","Enable automation"));
@@ -315,7 +350,7 @@ bool ModePanel::confirm(int index) {
             if (m.switchWifi) lines<<m.wifi.toString(QUuid::WithoutBraces);
         }
         if (index==none && !m.programs.isEmpty()) {
-            lines<<m.programs.join(", ")+ui::tr("   →   Danach ","   →   Afterwards ")+modes::name(modes::returnMode(config_,i));
+            lines<<m.programs.join(m.requireAll?ui::tr(" und "," and "):ui::tr(" oder "," or "))+ui::tr("   →   Danach ","   →   Afterwards ")+modes::name(modes::returnMode(config_,i));
         }
         switched|=m.switchWifi;
         control|=!m.fan.isEmpty();
@@ -326,6 +361,9 @@ bool ModePanel::confirm(int index) {
                  "The first matching rule wins. Return only applies once no apps match.")
         <<ui::tr("Die Freigabe gilt auch nach dem nächsten Programmstart.","This approval persists across application restarts.");
     if (control) lines<<ui::tr("Die Lüftersteuerung kann automatisch starten.","Fan control can start automatically.");
+    if (external && index==none)
+        lines<<ui::tr("Die Modusautomatik hat Vorrang vor dem separaten OASIS-Kurvenstart.",
+                      "Automatic modes take priority over separate OASIS curve startup.");
     if (external)
         lines<<ui::tr("OASIS nur gefüllt, entlüftet und dicht betreiben. Kurven werden bei normalem Durchfluss auch im Tray gesendet. "
                       "Beim Stoppen bleiben die letzten Vorgaben am Gerät.",
@@ -351,6 +389,12 @@ void ModePanel::toggleAutomatic() {
     next.automatic=!config_.automatic;
     if (next.automatic) {
         if (reserved_) return;
+        if (config_.fallback==modes::Gamer) {
+            status_->setText(ui::tr("Welcher Modus soll ohne laufende App gelten? Bitte unter „Sonst“ auswählen.",
+                                    "Which mode should apply when no app runs? Choose under Otherwise."));
+            fallback_->setFocus();
+            return;
+        }
         if (modes::wanted(config_).isEmpty()) {
             status_->setText(ui::tr("Bitte zuerst Anwendungen auswählen.","Select applications first."));
             return;

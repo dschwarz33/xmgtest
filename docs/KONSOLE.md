@@ -1,6 +1,6 @@
 # XMG Thermik über die lokale Konsole bedienen
 
-Stand 0.29.0. Die Konsole verwendet die laufende App oder den Sitzungsdienst desselben Linux-Benutzers. Sie öffnet keinen Netzwerkport, startet keinen weiteren Sensorleser und schreibt beim Beobachten keine Messdatei. Die interaktive Eingabe kennt nur die Befehle in diesem Dokument. Sie führt keine Betriebssystembefehle aus.
+Stand 0.30.0. Die Konsole verwendet die laufende App oder den Sitzungsdienst desselben Linux-Benutzers. Sie öffnet keinen Netzwerkport, startet keinen weiteren Sensorleser und schreibt beim Beobachten keine Messdatei. Die interaktive Eingabe kennt nur die Befehle in diesem Dokument. Sie führt keine Betriebssystembefehle aus.
 
 ## Schnellstart
 
@@ -14,7 +14,7 @@ Stand 0.29.0. Die Konsole verwendet die laufende App oder den Sitzungsdienst des
 `ktc console shell` öffnet die interaktive Konsole. Dort nur den Teil nach `console` eingeben, etwa `read` oder `watch 10 --stream`. `exit` oder Strg+D beendet die Konsole. Die App läuft weiter. Strg+C bricht eine laufende Beobachtung ab. Für Skripte und Codex eignet sich der direkte Aufruf mit Versionsprüfung.
 
 ```bash
-~/.local/bin/ktc --require-version 1 0.29.0 console watch 60 --stream
+~/.local/bin/ktc --require-version 1 0.30.0 console watch 60 --stream
 ```
 
 Eine Antwort besteht aus einer JSON-Zeile. Bei `--stream` kommt zuerst je eine Zeile pro neuem Messpunkt, danach die Zusammenfassung. Prüfe Exitcode, `api`, `version`, `command` und `ok`. Bei Einzelaufrufen bedeutet 0 Erfolg, 1 Fehler und 2 ungültige Eingabe. Die interaktive Konsole liefert 1, wenn eine Zeile fehlschlug. Leere Zeilen werden übersprungen. Eine Eingabe darf höchstens 512 Byte umfassen. Argumente mit Leerzeichen, Variablen, Verkettungen und Umleitungen werden in der Konsole nicht interpretiert.
@@ -50,9 +50,9 @@ Alle Angaben in Großbuchstaben sind Platzhalter. Jeder Steuerbefehl erfordert e
 ### Rückblick nach einem Ruckler
 
 ```bash
-~/.local/bin/ktc --require-version 1 0.29.0 console history 300 --summary
-~/.local/bin/ktc --require-version 1 0.29.0 console events 60
-~/.local/bin/ktc --require-version 1 0.29.0 console history 30
+~/.local/bin/ktc --require-version 1 0.30.0 console history 300 --summary
+~/.local/bin/ktc --require-version 1 0.30.0 console events 60
+~/.local/bin/ktc --require-version 1 0.30.0 console history 30
 ```
 
 `history` blickt ab der jüngsten frischen Messung bis zu fünf Minuten zurück. Der Ring läuft mit der Oberfläche, bei minimiertem Fenster und im Sitzungsdienst. Weder eine vorher gestartete manuelle Aufnahme noch eine Datei ist nötig. Eine beendete Sitzung lässt sich damit nicht wiederherstellen. Nach dem Aufwachen beginnt ein neuer Messabschnitt, sobald der Sammler die Unterbrechung erkennt.
@@ -115,8 +115,10 @@ Beispiel für die Kühlleistung auf dem Bildschirm des Benutzers, `ktc console s
 | `network` | Diagnose → Netzwerk |
 | `system` | Diagnose → System |
 | `benchmark` | Benchmark |
-| `oasis` | OASIS |
-| `settings` | Einstellungen |
+| `oasis` | OASIS → Übersicht |
+| `oasis-log` | OASIS → Protokoll |
+| `settings` | Einstellungen → Allgemein |
+| `notifications` | Einstellungen → Mitteilungen |
 
 ### Eine Aufnahme steuern
 
@@ -154,7 +156,7 @@ Beispiel für die Kühlleistung auf dem Bildschirm des Benutzers, `ktc console s
 
 ## OASIS und vorhandene Gerätebefehle
 
-`app.oasis` liest ausschließlich den App-Zustand, ohne Bluetooth-Zugriff. `phase` zeigt den Zustand der Kurvenautomatik. `off` lässt die tatsächlichen Pumpen- und Lüfterwerte offen. `busy` kennzeichnet eine laufende Anfrage. `fresh` und `age_ms` beziehen sich auf die letzte Geräteabfrage. Firmware und Durchfluss verfallen nach spätestens 60 Sekunden oder bei einer ungültigen Zeitbasis. Bei diesem Gerät bedeutet `flow_code=2` normalen Durchfluss. `last_write` beschreibt die letzte Übertragung mit eigenem Alter, Zahl der bestätigten Pakete und gegebenenfalls `ack_pump_pct` und `ack_fan_pct`. `setpoints_verified=false` bleibt bestehen. Ein bestätigter Schreibvorgang liefert keine gemessene Drehzahl.
+`app.oasis` liest ausschließlich den App-Zustand, ohne Bluetooth-Zugriff. `phase` zeigt den Zustand der Kurvenautomatik. `curve_autostart` zeigt die passende Startfreigabe für Gerät und Kurven an. `curve_pending` meldet, ob die Startprüfung noch aussteht. Diese Felder bestätigen keine Übertragung. `off` lässt die tatsächlichen Pumpen- und Lüfterwerte offen. `busy` kennzeichnet eine laufende Anfrage. `fresh` und `age_ms` beziehen sich auf die letzte Geräteabfrage. Firmware und Durchfluss verfallen nach spätestens 60 Sekunden oder bei einer ungültigen Zeitbasis. Bei diesem Gerät bedeutet `flow_code=2` normalen Durchfluss. `last_write` beschreibt die letzte Übertragung mit eigenem Alter, Zahl der bestätigten Pakete und gegebenenfalls `ack_pump_pct` und `ack_fan_pct`. `setpoints_verified=false` bleibt bestehen. Ein bestätigter Schreibvorgang liefert keine gemessene Drehzahl.
 
 Die folgenden Befehle gehören direkt zu `ktc` und werden **außerhalb** von `console shell` aufgerufen. Sie behalten ihre eigenen Freigaben, Sperren und Geräteprüfungen. Platzhalter durch geprüfte Werte ersetzen.
 

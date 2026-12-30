@@ -9,8 +9,8 @@
 namespace ktc::console {
 // Stable protocol names are independent of translations and tab positions.
 inline const QStringList pages{"dashboard","diagnostics","incidents","network","gaming","system","cooling",
-                               "curves","performance","energy","benchmark","oasis","settings",
-                               "processes","update","gamermode","measurements"};
+                               "curves","performance","energy","benchmark","oasis","oasis-log","settings",
+                               "processes","update","gamermode","measurements","notifications"};
 inline QString token() {return QUuid::createUuid().toString(QUuid::Id128);}
 inline bool validToken(const QString &id) {
     if (id.size()!=limits::tokenChars) return false;

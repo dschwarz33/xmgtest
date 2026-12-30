@@ -12,7 +12,7 @@ public:
     [[nodiscard]] bool apply(Config &next) const;
 private:
     int index_;
-    QComboBox *after_;
+    QComboBox *after_,*condition_;
     QListWidget *programs_;
 };
 }

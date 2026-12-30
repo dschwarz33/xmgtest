@@ -1,6 +1,7 @@
 #include "modes.hpp"
 #include "language.hpp"
 #include "oasis_store.hpp"
+#include "oasis_profiles.hpp"
 #include "oasis_panel_limits.h"
 #include "tunedconfig.hpp"
 #include <QFile>
@@ -40,7 +41,8 @@ QByteArray encode(const Config &c,int revision) {
         QJsonObject item{{"energy",m.power},{"cooling",m.fan},{"programs",QJsonArray::fromStringList(m.programs)},
             {"network",m.network},{"switch",m.switchWifi},{"wifi",m.wifi.toString(QUuid::WithoutBraces)},
             {"probe",m.probe},{"guard",m.guard}};
-        if (revision>=schema) item["after"]=m.after;
+        if (revision>=returnSchema) item["after"]=m.after;
+        if (revision>=schema) item["all"]=m.requireAll;
         if (revision>=oasisSchema) {
             item["oasis"]=QJsonValue::Null;
             if (m.oasis) item["oasis"]=QJsonObject{{"target",m.oasis->target},{"preset",m.oasis->preset},
@@ -60,6 +62,7 @@ std::optional<oasis_curve::Curve> preset(const QString &key) {
     return {};
 }
 QString externalLabel(const QString &key) {
+    if (key.startsWith(oasis_curve::namedPrefix)) return key.mid(oasis_curve::namedPrefix.size());
     if (key=="balanced") return ui::tr("Ausgeglichen","Balanced");
     if (key=="quiet") return ui::tr("Leise","Quiet");
     if (key=="early") return ui::tr("Früh kühlen","Early cooling");
@@ -97,7 +100,10 @@ Match resolve(const Config &c,const QSet<QString> &found) {
     // The test button and the live controller must evaluate the same priority.
     Match result{c.fallback,{},{}};
     for (const auto i:order) {
-        for (const auto &p:c.modes[i].programs) {
+        const auto &m=c.modes[i];
+        if (m.requireAll && !std::all_of(m.programs.cbegin(),m.programs.cend(),
+            [&](const QString &p){return found.contains(apps::key(p));})) continue;
+        for (const auto &p:m.programs) {
             if (!found.contains(apps::key(p))) continue;
             if (result.hits.isEmpty()) result.selected=i;
             if (i!=result.selected) {
@@ -144,14 +150,16 @@ bool valid(const Config &c) {
     for (int i=0;i<Count;++i) {
         const auto &m=c.modes[i];
         if (m.after<useDefault || m.after>=Count || m.after==i ||
-            (m.programs.isEmpty() && m.after!=useDefault)) return false;
+            (m.programs.isEmpty() && m.after!=useDefault) || (m.requireAll && m.programs.size()<2)) return false;
         if (!c.powers.contains(m.power) || (!m.fan.isEmpty() && !c.curves.contains(m.fan)) ||
             m.programs.size()>maxPrograms || (m.switchWifi && !m.network) || m.switchWifi==m.wifi.isNull()) return false;
         if (m.oasis) {
             const auto &o=*m.oasis;
             constexpr auto prefix=oasis_panel::savedSelector;
+            const bool named=o.preset.startsWith(oasis_curve::namedPrefix) &&
+                             oasis_curve::profileName(o.preset.mid(oasis_curve::namedPrefix.size()));
             if (!o.target.startsWith(prefix) || !lct::validId(o.target.mid(prefix.size())) ||
-                !oasis_curve::valid(o.curve) || (o.preset!="custom" && preset(o.preset)!=o.curve)) return false;
+                !oasis_curve::valid(o.curve) || (!named && o.preset!="custom" && preset(o.preset)!=o.curve)) return false;
         }
         for (const auto &p:m.programs) {
             if (!apps::validExecutable(p) || assigned.contains(apps::key(p))) return false;
@@ -199,10 +207,12 @@ std::optional<Config> load() {
         c.modes[i]={m["energy"].toString(),m["cooling"].toString(),m["programs"].toVariant().toStringList(),
                     m["network"].toBool(),m["switch"].toBool(),m["probe"].toBool(),m["guard"].toBool(),
                     QUuid(m["wifi"].toString())};
-        if (revision>=schema) c.modes[i].after=m["after"].toInt(useDefault);
+        if (revision>=returnSchema) c.modes[i].after=m["after"].toInt(useDefault);
+        if (revision>=schema) c.modes[i].requireAll=m["all"].toBool();
         if (!legacy && !m["oasis"].isNull()) {
             const auto o=m["oasis"].toObject();
             External entry{o["target"].toString(),o["preset"].toString(),{}};
+            if (revision<schema && entry.preset.startsWith(oasis_curve::namedPrefix)) return {};
             if (!readPoints(o["fan"].toArray(),entry.curve.fan) ||
                 !readPoints(o["pump"].toArray(),entry.curve.pump)) return {};
             c.modes[i].oasis=entry;
@@ -220,17 +230,23 @@ std::optional<Config> load() {
         if ((changed && (c.fallback==Saving || !saving.programs.isEmpty())) ||
             (!saving.programs.isEmpty() && !c.modes[Balanced].programs.isEmpty())) c.automatic=false;
     }
+    // Older versions allowed Gamer at startup without a matching app. Keep
+    // the profile, but do not grant any replacement mode without a choice.
+    if (c.fallback==Gamer) c.automatic=false;
     return c;
 }
 bool save(const Config &before,const Config &next) {
     const auto file=path(true);
-    if (file.isEmpty() || !valid(next)) return false;
+    if (file.isEmpty() || !valid(next) || (next.automatic && next.fallback==Gamer)) return false;
     QLockFile lock(file+".lock");
     if (!lock.tryLock(0) || load()!=before) return false;
-    // Retain the previous on-disk format until a return rule is actually used.
+    // Use the oldest format that represents all of the selected options.
     const bool explicitReturn=std::any_of(next.modes.cbegin(),next.modes.cend(),
                                           [](const Mode &m){return m.after!=useDefault;});
-    const auto data=encode(next,explicitReturn?schema:oasisSchema);
+    const bool extended=std::any_of(next.modes.cbegin(),next.modes.cend(),[](const Mode &m){
+        return m.requireAll || (m.oasis && m.oasis->preset.startsWith(oasis_curve::namedPrefix));
+    });
+    const auto data=encode(next,extended?schema:explicitReturn?returnSchema:oasisSchema);
     QSaveFile out(file);
     return data.size()<=maxBytes && out.open(QIODevice::WriteOnly) &&
         out.setPermissions(QFile::ReadOwner|QFile::WriteOwner) && out.write(data)==data.size() &&

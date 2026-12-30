@@ -22,14 +22,16 @@ Die CPU-Werte beziehen sich auf alle online verfügbaren logischen CPUs. Gemeins
 
 **Übersicht** bietet drei Kacheln für **Gamer**, **Ausgeglichen** und **Energiesparen**. Alle Einstellungen gelten für das lokale Benutzerkonto. **Einrichten** öffnet die Auswahl für Energie, Notebook-Lüfter, OASIS, Netzwerk und Anwendungen. Auf schmalen Bildschirmen stehen **Profile** und **Anwendungen** in zwei Reitern. **Speichern** ändert das Profil. Mit **Aktivieren** prüfst du die vorgesehenen Aktionen und gibst sie frei. **Modus beenden** gibt temporäre Anforderungen zurück.
 
-**Automatisch wechseln** zeigt jede Regel in einer Zeile. So richtest du dein Spiel ein.
+Unter den drei Kacheln steht **Automatisch wechseln**. Die Regel für Gamer ist dort immer sichtbar.
 
-1. Klicke in der Zeile **Gamer** auf die App-Auswahl. Suche dein Spiel und klicke auf seinen Namen. Bei einem geschlossenen Spiel gib den genauen Dateinamen ein und wähle **Hinzufügen**.
-2. Prüfe mit **Nur ausgewählte**, welche Apps den Modus auslösen. Eine laufende App reicht. Soll der Modus nach dem Spiel enden, entferne den Haken bei **steam**, wenn Steam im Hintergrund weiterläuft.
-3. Wähle unter **Danach** zum Beispiel **Energiesparen** und speichere. Die Auswahl gilt für alle Apps dieser Zeile. Eine App kann nur zu einer Zeile gehören. Beim Speichern wird sie gegebenenfalls aus der bisherigen Zeile verschoben.
-4. Wähle **Regeln testen**, prüfe die Vorschau und bestätige anschließend **Automatik einschalten**.
+1. Klicke unter **Wenn diese Apps laufen** auf die App-Zeile. Suche dein Spiel und klicke auf den Namen. Bei einem geschlossenen Spiel gib den genauen Dateinamen ein und wähle **Hinzufügen**. Mit **Nur ausgewählte** prüfst du die Liste.
+2. Wähle bei mehreren Apps **Mindestens eine** oder **Alle**. Bei „Steam oder Spiel“ genügt Steam im Hintergrund. Bei „Steam und Spiel“ endet der Treffer, sobald das Spiel geschlossen wird. Für mehrere Spiele wählst du am besten nur ihre ausführbaren Dateien und **Mindestens eine**.
+3. Unter **Sonst** wählst du für Gamer genau einen Rückkehrmodus, **Ausgeglichen** oder **Energiesparen**. Speichere die Auswahl. Du kannst die Rückkehr auch direkt in der Übersicht ändern.
+4. Mit **Regeln testen** siehst du die Wirkung. Erst **Automatik einschalten** und die anschließende Bestätigung geben den Wechsel frei. Solange die Automatik läuft, sind die manuellen Schalter gesperrt.
 
-**Standard** bestimmt den Modus beim Start ohne passende App. Bisherige Profile verwenden ihn auch für die Rückkehr. Wählst du als Rückkehr einen festen Modus, bleibt er unabhängig von späteren Änderungen am Standard.
+Mit **+ Regel hinzufügen** blendest du freie Zeilen für weitere Modi ein. Eine App kann nur zu einer Zeile gehören. Beim Speichern wird sie gegebenenfalls aus der bisherigen Zeile verschoben.
+
+Der gewählte Rückkehrmodus für Gamer gilt auch beim Start ohne Treffer. Ist bei einem älteren Profil ein abweichender Startmodus gespeichert, zeigt die Übersicht diesen zusätzlich an. Die bisherige Wahl bleibt erhalten, bis du die Rückkehr änderst. Eine erneute Auswahl unter **Sonst** direkt in der Übersicht vereinheitlicht beide. War bisher Gamer selbst der Standard, pausiert die Automatik. Wähle dann unter **Sonst** Ausgeglichen oder Energiesparen und schalte die Automatik erneut ein.
 
 Etwa alle drei Sekunden prüft die App die laufenden Programme deines Kontos. Die erste passende Zeile gewinnt. Gamer hat Vorrang vor Ausgeglichen und danach kommt Energiesparen. Läuft nach Spielende noch eine App aus einer anderen Zeile, gilt deren Regel. Erst nach zwei vollständigen Prüfungen ohne Treffer wechselt die Automatik zum Rückkehrmodus der letzten passenden Zeile. Er bleibt aktiv, bis wieder eine App passt oder du die Automatik ausschaltest.
 
@@ -39,7 +41,7 @@ Mit **Regeln testen** siehst du bei ausgeschalteter Automatik und beendetem Modu
 
 Beim Wechsel von 0.26.0 wird aus der Kachel Performance die Kachel Energiesparen. Das bisherige Standardprofil der Kachel wechselt zu Energiesparen. Eigene Profilzuweisungen und die Performance-Vorlage im Energie-Editor bleiben erhalten. Wenn das neue Standardprofil oder die neue Priorität eine bestehende Automatik verändern könnte, schalte sie nach der Prüfung erneut ein.
 
-**OASIS-Kühlprofil** bietet bei zugeordnetem Gerät Ausgeglichen, Leise, Früh kühlen und eine Kopie der eigenen Kurven aus dem OASIS-Editor an. Die Kopie bleibt bei späteren Änderungen am Entwurf unverändert. **Unverändert** überlässt eine manuell gestartete Regelung dem OASIS-Reiter. Die Bestätigung zum Aktivieren zeigt Gerät und Kurvenwerte. Die Freigabe zur Automatik gilt auch nach einem Neustart.
+**OASIS-Kühlprofil** bietet bei zugeordnetem Gerät Ausgeglichen, Leise, Früh kühlen, eigene gespeicherte Profile und den aktuellen Entwurf an. Der Modus behält seine Kopie, auch wenn du ein Profil später bearbeitest oder löschst. **Unverändert** überlässt eine manuell gestartete Regelung dem OASIS-Reiter. Die Bestätigung zum Aktivieren zeigt Gerät und Kurvenwerte. Die Freigabe zur Automatik gilt auch nach einem Neustart.
 
 Ein Modus startet die OASIS-Kurve nur bei passender Zuordnung, bestehender Verbindung, bestätigtem normalen Durchfluss und frischen CPU- und GPU-Temperaturen. Die Steuerung prüft den Durchfluss vor dem ersten Stellbefehl erneut. Bei fehlender Freigabe oder fehlenden Messwerten kann der übrige Modus mit inaktiver OASIS-Kurve laufen. Ein Wechsel beendet nur die vom Modus übernommene Regelung. Die letzten Vorgaben können am Gerät aktiv bleiben. Den manuellen Pumpenstart bietet ausschließlich der OASIS-Reiter an.
 
@@ -74,6 +76,25 @@ Die Kacheln zeigen Download und Upload mit dem Spitzenwert der letzten 30 Sekund
 Die Vorschau speichert Ereignisse nur im Arbeitsspeicher. Wenn du den Reiter verlässt, die Verbindung wechselt oder ein Profil die Steuerung übernimmt, endet der Test. Ein neuer Test erfordert einen Klick. Bei aktivem Netzwerkprofil gelten dessen eigene Messoptionen.
 
 Ein Strich kennzeichnet fehlende Daten. Null bedeutet, dass im beobachteten Zeitraum kein entsprechendes Ereignis gemeldet wurde. **Nahe am Scanende** zählt jede Router-Spitze über 20 ms höchstens einmal, wenn sie bis zu eine Sekunde vor oder nach einem beobachteten WLAN-Scanende liegt. Der zeitliche Abstand allein belegt keine Ursache.
+
+## OASIS
+
+Unter **Übersicht** findest du oben das Gerät. Wähle **Bluetooth-Suche**, vergleiche die Kennung deiner eigenen OASIS und bestätige **Gerät koppeln …**. Die App speichert die Zuordnung nach erfolgreicher Prüfung. **Geräteoptionen → Gerät entkoppeln …** entfernt die Zuordnung in XMG Thermik. Systemweite Bluetooth-Kopplungen bleiben erhalten.
+
+Wähle **Lüfter** oder **Pumpe**, ziehe die Punkte auf die gewünschte Höhe und wähle **Profil speichern …**. Der Entwurf und bis zu zwölf benannte Profile werden lokal gespeichert. **Kühlkurven senden …** erfordert eine Bestätigung. **Manuelle Vorgaben** enthält die bisherigen Einzelwerte. Die Beleuchtung steht auf derselben Seite. **Protokoll** zeigt Firmware, letzte Übertragung und Meldungen. Bestätigte Übertragungen belegen keine gemessenen Drehzahlen.
+
+Für einen Start mit der App sind zwei getrennte Freigaben nötig.
+
+1. **Automatisch verbinden** erlaubt der App die Verbindung zu genau diesem Gerät.
+2. **Kurven beim App-Start** gibt nach Bestätigung das angezeigte Kurvenpaar für dieses Gerät frei. Die App prüft es nur in der ersten Minute nach dem Öffnen. Eine automatische Modusregel mit OASIS hat Vorrang. Für den Start bei der KDE-Anmeldung aktiviere zusätzlich **Einstellungen → Allgemein → Bei der Anmeldung im Infobereich starten**.
+
+Nur bei angeschlossener, befüllter, entlüfteter und dichter OASIS freigeben. Der Start erfordert frische CPU- und GPU-Temperaturen und bestätigten normalen Durchfluss. Eine stillstehende Pumpe startet die Automatik nicht. Nach einer Änderung der Kurven ist eine erneute Freigabe erforderlich. Bei einem Verbindungsfehler, unbestätigtem Durchfluss oder Teilübertragung gibt es keinen automatischen zweiten Stellversuch. **Kurven stoppen** beendet Folgeaufträge. Die letzten übertragenen Werte können am Gerät aktiv bleiben.
+
+## Mitteilungen
+
+Unter **Einstellungen → Mitteilungen** kannst du Desktop-Hinweise für Prozessor und NVIDIA-Grafikkarte einzeln einschalten. Beide Optionen sind anfangs aus. **Testnachricht** prüft die Übergabe an den Desktop. KDE kann die Anzeige bei „Nicht stören“ unterdrücken.
+
+Nur aktuelle thermische Begrenzungen oder neue thermische CPU-Ereignisse lösen Hinweise aus. Hohe Temperaturen allein, Strom- und Leistungsgrenzen sowie externe Bremssignale bleiben stumm. Pro Quelle gibt es höchstens einen Hinweis in fünf Minuten. Bei anhaltender Drosselung werden AMD- und NVIDIA-Hinweise erst nach einer Erholung wieder freigegeben.
 
 ## Update
 

@@ -40,6 +40,20 @@ int main(int argc,char **argv) {
     rules.modes[Gamer].after=Saving;
     rules.modes[Saving].after=Balanced;
     assert(save(c,rules) && load()==rules);
+    auto both=rules;
+    both.modes[Gamer].requireAll=true;
+    assert(save(rules,both) && load()==both);
+    assert(resolve(both,{"steam"}).selected==Balanced);
+    assert(resolve(both,{"steam","render"}).selected==Saving);
+    assert(resolve(both,{"steam",apps::key("PathOfExileSteam.exe")}).hits.size()==2);
+    RuleState joint;
+    assert(joint.observe(both,{"steam",apps::key("PathOfExileSteam.exe")}).selected==Gamer);
+    assert(joint.observe(both,{"steam"}).waiting);
+    assert(joint.observe(both,{"steam"}).selected==Saving);
+    auto malformed=both;
+    malformed.modes[Gamer].programs={"steam"};
+    assert(!save(both,malformed));
+    assert(save(both,rules) && load()==rules);
     RuleState state;
     assert(state.observe(rules,{}).selected==Balanced);
     auto step=state.observe(rules,{"steam","music"});
@@ -101,6 +115,17 @@ int main(int argc,char **argv) {
     auto legacy=QJsonDocument::fromJson(file.readAll()).object();
     file.close();
     assert(legacy["schema"]==oasisSchema);
+    auto previous=legacy;
+    previous["fallback"]=Gamer;
+    assert(file.open(QIODevice::WriteOnly));
+    file.write(QJsonDocument(previous).toJson());
+    file.close();
+    auto needsChoice=c;
+    needsChoice.fallback=Gamer;
+    assert(!save(c,needsChoice));
+    needsChoice.automatic=false;
+    assert(load()==needsChoice);
+    assert(save(needsChoice,c) && load()==c);
     legacy["schema"]=1;
     QJsonArray oldModes;
     for (const auto &value:legacy["modes"].toArray()) {

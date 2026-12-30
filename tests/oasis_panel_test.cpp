@@ -15,7 +15,8 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QTabWidget>
+#include "oasis_profiles.hpp"
+#include <QInputDialog>
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QTimer>
@@ -74,7 +75,7 @@ QJsonObject sample(int sequence=1) {
             {"seq",sequence},{"mono_us",at},{"cpu_c",60},{"gpu_c",70},
             {"quality",QJsonObject{{"cpu_c",m},{"gpu_c",m}}}};
 }
-void confirm(QPushButton *item,std::function<void()> during={},bool agree=true) {
+void confirm(QAbstractButton *item,std::function<void()> during={},bool agree=true) {
     assert(item && item->isEnabled());
     bool asked=false;
     QTimer::singleShot(0,[&]{
@@ -105,17 +106,18 @@ struct Fixture {
             panel.dispatched(pending);
         },
         [this]{release();}}};
-    QTabWidget *tabs=panel.findChild<QTabWidget *>("oasisTabs");
+    QCheckBox *startup=panel.findChild<QCheckBox *>("oasisCurveStartup");
+    QCheckBox *link=panel.findChild<QCheckBox *>("oasisAutoConnect");
     QPushButton *start=panel.findChild<QPushButton *>("oasisStart");
     QPushButton *stop=panel.findChild<QPushButton *>("oasisStop");
     QPushButton *led=panel.findChild<QPushButton *>("oasisLedApply");
     QLabel *mode=panel.findChild<QLabel *>("oasisMode");
     QLabel *meter=panel.findChild<QLabel *>("oasisFlow");
-    QLabel *transfer=panel.findChild<QLabel *>("oasisDelivery");
+    QLabel *transfer=panel.logPage()->findChild<QLabel *>("oasisDelivery");
     explicit Fixture(bool restored=false) {
-        assert(tabs && tabs->count()==4 && start && stop && led && mode && meter && transfer);
-        tabs->setCurrentWidget(panel.findChild<oasis_curve::Editor *>());
-        assert(tabs->currentWidget());
+        assert(panel.logPage()->findChild<QLabel *>("oasisFirmware"));
+        assert(panel.findChild<oasis_curve::Editor *>() && startup && link);
+        assert(start && stop && led && mode && meter && transfer);
         pending={"oasis","saved"};
         panel.dispatched(pending);
         complete(bindingReply());
@@ -265,6 +267,158 @@ void firstStart() {
     f.stop->click();
     f.complete(delivery(f.pending));
     assert(f.panel.consoleStatus()["phase"]=="off");
+}
+void curveStartup() {
+    using namespace oasis_curve;
+    const Startup accepted{target,{}};
+    assert(startup()==Startup{} && !saveStartup({},{"invalid",{}}));
+    {
+        Fixture f;
+        assert(!f.startup->isEnabled());
+        f.connectSaved();
+        assert(!f.startup->isEnabled());
+        f.link->click();
+        confirm(f.startup,{},false);
+        assert(startup()==Startup{} && !f.startup->isChecked());
+        confirm(f.startup);
+        assert(startup()==accepted && f.startup->isChecked() && f.pending.isEmpty());
+        f.panel.updateSample(sample(2));
+        assert(f.sent.size()==1 && !f.panel.consoleStatus()["curve_pending"].toBool());
+    }
+    {
+        Fixture f(true);
+        assert(f.startup->isChecked() && f.panel.consoleStatus()["curve_pending"]==true);
+        assert(f.pending[1]=="connect");
+        f.complete(status());
+        f.panel.updateSample(sample(2),false);
+        assert(f.pending.isEmpty());
+        f.panel.updateSample(sample(3));
+        assert(f.pending==QStringList({"oasis","watch",target}) && !f.panel.modeOwned());
+        f.complete(status());
+        f.panel.stopMode();
+        assert(f.panel.consoleStatus()["phase"]=="running");
+        f.panel.updateSample(sample(4));
+        assert(f.pending.mid(0,5)==QStringList({"oasis","curve",target,"76","83"}));
+        auto bad=delivery(f.pending);
+        bad["write_state"]="partial";
+        bad["accepted_frames"]=2;
+        bad["write_accepted"]=false;
+        bad["ok"]=false;
+        f.complete(bad);
+        f.panel.updateSample(sample(4));
+        assert(f.pending.isEmpty() && f.sent.size()==3 && f.panel.consoleStatus()["phase"]=="off");
+    }
+    {
+        Fixture f(true);
+        f.complete(status());
+        f.panel.updateSample(sample(2));
+        f.complete(status());
+        assert(f.panel.consoleStatus()["phase"]=="running");
+        f.panel.setModePriority(true);
+        f.panel.setModePriority(false);
+        f.panel.updateSample(sample(3));
+        assert(f.pending.isEmpty() && f.panel.consoleStatus()["phase"]=="off");
+        assert(f.startup->isEnabled() && f.startup->isChecked());
+    }
+    for (const auto &kind:QStringList{"pump","blocked","failed","lost","revoked","manual","reload","stale"}) {
+        Fixture f(true);
+        if (kind=="blocked") f.panel.setModePriority(true);
+        auto response=status(kind=="pump"?1:2);
+        if (kind=="lost") response["connection_retained"]=false;
+        if (kind=="failed") response={{"ok",false},{"failure_stage","connection"}};
+        f.complete(response);
+        if (kind=="manual") f.connectSaved();
+        if (kind=="reload") {
+            f.pending={"oasis","saved"};
+            f.panel.dispatched(f.pending);
+            f.complete(bindingReply());
+            assert(f.panel.consoleStatus()["curve_pending"]==false);
+            f.panel.updateSample(sample(2));
+            assert(f.pending[1]=="connect");
+            f.complete(status());
+        }
+        f.panel.updateSample(sample(3));
+        if (kind=="revoked" || kind=="stale") {
+            assert(f.pending[1]=="watch");
+            f.complete(status());
+            if (kind=="revoked") assert(saveStartup(accepted,{}));
+            else f.panel.updateSample({});
+        }
+        f.panel.updateSample(sample(4));
+        assert(f.pending.isEmpty() && f.panel.consoleStatus()["phase"]=="off");
+        for (const auto &call:f.sent) assert(call[1]=="connect" || call[1]=="watch");
+        if (kind=="revoked") assert(saveStartup({},accepted));
+    }
+    for (const auto &other:{Startup{"saved:"+QString(32,'b'),{}},
+                            Startup{target,{limits::quietFan,limits::quietPump}}}) {
+        assert(saveStartup(accepted,other));
+        Fixture f(true);
+        f.complete(status());
+        f.panel.updateSample(sample(2));
+        assert(f.pending.isEmpty() && !f.startup->isChecked());
+        assert(saveStartup(other,accepted));
+    }
+    {
+        Fixture f(true);
+        f.complete(status());
+        f.panel.findChild<QPushButton *>("oasisCurveQuiet")->click();
+        assert(!f.startup->isChecked() && startup()==Startup{});
+        f.panel.findChild<QPushButton *>("oasisCurveBalanced")->click();
+        f.panel.updateSample(sample(2));
+        assert(!f.startup->isChecked() && f.pending.isEmpty());
+        confirm(f.startup);
+        f.link->click();
+        assert(startup()==Startup{} && !approved(target));
+    }
+    {
+        assert(approve(target,true) && saveStartup({},accepted));
+        Fixture f(true);
+        f.complete(status());
+        confirm(f.panel.findChild<QPushButton *>("oasisForget"));
+        assert(f.pending[1]=="forget");
+        f.complete({{"ok",true},{"saved",false}});
+        assert(startup()==Startup{} && !approved(target) && f.panel.modeTarget().isEmpty());
+    }
+}
+void library() {
+    using namespace oasis_curve;
+    const Curve quiet{limits::quietFan,limits::quietPump};
+    {
+        Fixture f;
+        f.panel.findChild<QPushButton *>("oasisCurveQuiet")->click();
+        auto *save=f.panel.findChild<QPushButton *>("oasisSaveProfile");
+        QTimer::singleShot(0,[]{
+            auto *dialog=qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+            assert(dialog);
+            dialog->setTextValue("Leise am Abend");
+            dialog->accept();
+        });
+        save->click();
+        assert(profiles()->value("Leise am Abend")==quiet && f.sent.isEmpty());
+        f.panel.findChild<QPushButton *>("oasisCurveBalanced")->click();
+    }
+    {
+        Fixture f;
+        auto *names=f.panel.findChild<QComboBox *>("oasisProfiles");
+        assert(names && names->count()==1 && f.panel.draft()==Curve{});
+        names->activated(0);
+        assert(f.panel.draft()==quiet && names->currentText()=="Leise am Abend");
+        f.panel.findChild<QPushButton *>("oasisCurveEarly")->click();
+        QTimer::singleShot(0,[]{
+            auto *dialog=qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+            assert(dialog && dialog->textValue()=="Leise am Abend");
+            dialog->reject();
+        });
+        f.panel.findChild<QPushButton *>("oasisSaveProfile")->click();
+        assert(profiles()->value("Leise am Abend")==quiet);
+        names->activated(0);
+        auto *remove=f.panel.findChild<QPushButton *>("oasisDeleteProfile");
+        confirm(remove,{},false);
+        assert(names->count()==1);
+        confirm(remove);
+        assert(names->count()==0 && profiles()==Profiles{} && f.sent.isEmpty());
+        f.panel.findChild<QPushButton *>("oasisCurveBalanced")->click();
+    }
 }
 void drafts() {
     const Draft values{72,80,"breathe","#AABBFF"};
@@ -532,6 +686,10 @@ int main(int argc,char **argv) {
     connectionAutomation();
     QThreadPool::globalInstance()->waitForDone();
     firstStart();
+    QThreadPool::globalInstance()->waitForDone();
+    curveStartup();
+    QThreadPool::globalInstance()->waitForDone();
+    library();
     QThreadPool::globalInstance()->waitForDone();
     drafts();
     QThreadPool::globalInstance()->waitForDone();

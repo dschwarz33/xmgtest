@@ -126,6 +126,14 @@ DesktopTray::DesktopTray(QWidget *window):QObject(window),owner(window) {
 bool DesktopTray::available() const {
     return icon.isVisible() && !icon.icon().isNull() && QSystemTrayIcon::isSystemTrayAvailable();
 }
+bool DesktopTray::messagesAvailable() const {
+    return available() && QSystemTrayIcon::supportsMessages();
+}
+bool DesktopTray::notify(const QString &title,const QString &message) {
+    if (!messagesAvailable()) return false;
+    icon.showMessage(title,message,QSystemTrayIcon::Information);
+    return true;
+}
 void DesktopTray::shellChanged() {
     const bool present=available();
     if (!present && !fallback.isActive()) fallback.start(shellGrace);
