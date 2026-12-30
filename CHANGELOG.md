@@ -1,5 +1,10 @@
 # Versionsverlauf
 
+## 0.27.1
+
+- **Gamer Modus → Einrichten** zeigt auf schmalen Bildschirmen eigene Reiter für Profile und Anwendungen. Auf breiten Bildschirmen stehen beide Bereiche nebeneinander.
+- **Update** zeigt auch ohne Internet die letzten Einträge im Versionsverlauf.
+
 ## 0.27.0
 
 - **Update** zeigt die Änderungen zur angebotenen Version. Nach einer Bestätigung übernimmt ein eigenes Fenster Download, Kompilierung, Installation und Neustart.

@@ -33,6 +33,8 @@ int main(int argc,char **argv) {
         QWidget owner;
         AppUpdate embedded(new QVBoxLayout(&owner));
         assert(owner.findChild<QPushButton *>("checkUpdate")->isEnabled());
+        const auto history=owner.findChild<QPlainTextEdit *>("releaseNotes")->toPlainText();
+        assert(history.startsWith(KTC_VERSION) && history.contains("0.27.0") && history.contains("0.26.0"));
         auto *automatic=owner.findChild<QCheckBox *>("autoUpdate");
         assert(!automatic->isChecked());
         automatic->click();

@@ -4,6 +4,8 @@
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QSignalBlocker>
+#include <QScreen>
+#include <QTabWidget>
 #include "gaming_worker.hpp"
 #include "language.hpp"
 #include "tunedconfig.hpp"
@@ -26,15 +28,20 @@ namespace {
 struct Form {
     QDialog *dialog;
     QVBoxLayout *column;
-    QHBoxLayout *content=new QHBoxLayout;
     QFormLayout *rows;
+    QVBoxLayout *applications=nullptr;
+    QTabWidget *tabs=nullptr;
     QLabel *notice;
     QPushButton *save;
-    Form(QWidget *parent,const QString &title):dialog(new QDialog(parent)),column(new QVBoxLayout(dialog)),
+    Form(QWidget *parent,const QString &title,bool withApps=false):dialog(new QDialog(parent)),column(new QVBoxLayout(dialog)),
             rows(new QFormLayout),notice(new QLabel) {
         dialog->setWindowTitle(title);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setMinimumWidth(490);
+        // Qt normally caps a new dialog at two thirds of the screen width.
+        // Reserve room for translated labels as well as both sets of controls.
+        constexpr int pairedWidth=940,compactWidth=560,frameAllowance=40; // Logical pixels.
+        const bool compact=withApps && parent->screen()->availableGeometry().width()<pairedWidth+frameAllowance;
+        column->setSizeConstraint(QLayout::SetMinimumSize);
         column->setContentsMargins(23,20,23,20);
         column->setSpacing(13);
         rows->setSpacing(11);
@@ -42,8 +49,30 @@ struct Form {
         auto *heading=new QLabel(title);
         heading->setObjectName("heading");
         column->addWidget(heading);
-        content->addLayout(rows);
-        column->addLayout(content);
+        if (withApps) applications=new QVBoxLayout;
+        if (compact) {
+            tabs=new QTabWidget;
+            tabs->setObjectName("modeSections");
+            auto *profiles=new QWidget;
+            profiles->setLayout(rows);
+            auto *appsPage=new QWidget;
+            appsPage->setLayout(applications);
+            tabs->addTab(profiles,tr("Profile","Profiles"));
+            tabs->addTab(appsPage,tr("Anwendungen","Applications"));
+            column->addWidget(tabs);
+        } else {
+            auto *content=new QHBoxLayout;
+            content->setSpacing(24);
+            content->addLayout(rows);
+            if (withApps) {
+                rows->addRow(center::label(tr("Profile","Profiles"),"heading"));
+                content->addLayout(applications,1);
+            }
+            column->addLayout(content);
+        }
+        // Keep the window resizable to its layout minimum on high-DPI screens.
+        if (withApps) dialog->resize(compact?compactWidth:pairedWidth,560);
+        else dialog->setMinimumWidth(490);
         notice->setTextFormat(Qt::PlainText);
         notice->setWordWrap(true);
         notice->setObjectName("notice");
@@ -167,10 +196,8 @@ void editPower(QWidget *parent,std::function<void()> changed) {
 }
 
 void editMode(QWidget *parent,const Config &before,int index,std::function<void()> changed,OasisPanel *oasis) {
-    const Form f(parent,name(index)+tr(" einrichten"," settings"));
+    const Form f(parent,name(index)+tr(" einrichten"," settings"),true);
     const auto current=before.modes[index];
-    f.content->setSpacing(24);
-    f.rows->addRow(center::label(tr("Profile","Profiles"),"heading"));
     // The device identity and both curves are captured at dialog creation.
     const auto target=oasis?oasis->modeTarget():QString{};
     const auto draft=oasis?oasis->draft():oasis_curve::Curve{};
@@ -235,10 +262,9 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
     });
     profiles->setFuture(QtConcurrent::run([]{return gaming::Network::choices();}));
     toggle();
-    auto *right=new QVBoxLayout;
-    f.content->addLayout(right,1);
+    auto *right=f.applications;
     auto *appHeader=new QHBoxLayout;
-    appHeader->addWidget(center::label(tr("Anwendungen","Applications"),"heading"));
+    if (!f.tabs) appHeader->addWidget(center::label(tr("Anwendungen","Applications"),"heading"));
     appHeader->addStretch();
     auto *selected=new QCheckBox;
     selected->setObjectName("modeSelectedOnly");
@@ -246,6 +272,7 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
     right->addLayout(appHeader);
     auto *search=new QLineEdit;
     search->setClearButtonEnabled(true);
+    search->setMaxLength(apps::maxExecutable);
     search->addAction(center::icon(center::Icon::Search,QColor("#89bdff")),QLineEdit::LeadingPosition);
     search->setObjectName("modeSearch");
     search->setPlaceholderText(tr("Suchen oder Dateiname …","Search or enter filename …"));
@@ -258,6 +285,9 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
     programs->setObjectName("modePrograms");
     programs->setMinimumSize(320,210);
     programs->setSpacing(3);
+    programs->setUniformItemSizes(true);
+    programs->setStyleSheet("QListWidget{border:1px solid #29313d;border-radius:8px;}"
+                            "QListWidget::item{padding:4px;} QListWidget::item:hover{background:#233e39;}");
     programs->setSelectionMode(QAbstractItemView::NoSelection);
     right->addLayout(row);
     right->addWidget(programs,1);
@@ -265,8 +295,6 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
                                 "One running app is enough. Select Steam only if the open client should count."),"sub");
     hint->setWordWrap(true);
     right->addWidget(hint);
-    f.notice->setText(tr("Nach dem Speichern die Automatik in der Übersicht einschalten.",
-                         "After saving, enable automatic switching in the overview."));
     const auto filter=[=]{
         int marked=0;
         QStringList moving;
@@ -283,27 +311,27 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
                                              "After saving, enable automatic switching in the overview.") :
             tr("Wechseln aus einem anderen Modus hierher · ","Moving from another mode · ")+moving.join(", "));
     };
+    const auto items=std::make_shared<QHash<QString,QListWidgetItem *>>();
     const auto defaultIcon=center::icon(center::Icon::App,QColor("#89bdff"));
     const auto append=[=](const QString &exe,bool checked) {
         const auto key=apps::key(exe);
-        for (int i=0;i<programs->count();++i) {
-            auto *item=programs->item(i);
-            if (item->data(Qt::UserRole).toString()!=key) continue;
+        if (auto *item=items->value(key)) {
             if (checked) item->setCheckState(Qt::Checked);
             return;
         }
         const QSignalBlocker block(programs);
         auto *item=new QListWidgetItem(QIcon::fromTheme(exe,defaultIcon),exe,programs);
+        item->setToolTip(exe.toHtmlEscaped());
         for (const auto other:order) {
             if (other==index) continue;
             for (const auto &existing:before.modes[other].programs) {
                 if (apps::key(existing)!=key) continue;
                 item->setData(Qt::UserRole+1,name(other));
-                item->setToolTip(tr("Zugeordnet zu ","Assigned to ")+name(other));
+                item->setToolTip(exe.toHtmlEscaped()+" · "+tr("Zugeordnet zu ","Assigned to ")+name(other));
                 item->setForeground(QColor("#ffb573"));
             }
         }
-        item->setData(Qt::UserRole,key);
+        items->insert(key,item);
         item->setCheckState(checked?Qt::Checked:Qt::Unchecked);
     };
     for (const auto &exe:current.programs) append(exe,true);

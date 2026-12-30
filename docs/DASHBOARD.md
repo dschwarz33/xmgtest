@@ -20,7 +20,7 @@ Die CPU-Werte beziehen sich auf alle online verfügbaren logischen CPUs. Gemeins
 
 ## Gamer Modus
 
-**Übersicht** bietet drei Kacheln für **Gamer**, **Ausgeglichen** und **Energiesparen**. Alle Einstellungen gelten für das lokale Benutzerkonto. **Einrichten** öffnet die Auswahl für Energie, Notebook-Lüfter, OASIS, Netzwerk und Anwendungen. **Speichern** ändert das Profil. Mit **Aktivieren** prüfst du die vorgesehenen Aktionen und gibst sie frei. **Modus beenden** gibt temporäre Anforderungen zurück.
+**Übersicht** bietet drei Kacheln für **Gamer**, **Ausgeglichen** und **Energiesparen**. Alle Einstellungen gelten für das lokale Benutzerkonto. **Einrichten** öffnet die Auswahl für Energie, Notebook-Lüfter, OASIS, Netzwerk und Anwendungen. Auf schmalen Bildschirmen stehen **Profile** und **Anwendungen** in zwei Reitern. **Speichern** ändert das Profil. Mit **Aktivieren** prüfst du die vorgesehenen Aktionen und gibst sie frei. **Modus beenden** gibt temporäre Anforderungen zurück.
 
 Für eine automatische Auswahl zuerst die Anwendungen in den Kacheln markieren. Die Liste zeigt zugeordnete Programme oben und ergänzt die laufenden Programme des eigenen Kontos. **Nur ausgewählte** blendet alle anderen aus. Die Zahl in Klammern gibt an, wie viele Programme markiert sind. Für ein gerade geschlossenes Spiel den genauen Dateinamen eintragen und **Hinzufügen** wählen. Eine Anwendung kann jeweils einen Modus auslösen. Wenn du sie einer anderen Kachel zuweist, wechselt die Zuordnung beim Speichern.
 
@@ -61,7 +61,7 @@ Unter **Energie → XMG-Energieprofile** speicherst du einen Namen, das Fedora-P
 
 **Jetzt prüfen** liest die freigegebenen Versionszweige von [dschwarz33/xmgtest](https://github.com/dschwarz33/xmgtest). Optional prüft die App bei jedem regulären Start. Die Option ist anfangs ausgeschaltet. Die Prüfung benötigt Git, Python 3 und eine Internetverbindung. Sie sendet keine Messdaten oder Prozesslisten.
 
-1. Bei einer neueren Version stehen die Änderungen unter der Schaltfläche **Update installieren**. Prüfe Quelle und Version. In den Details steht der vollständige Commit. Den Build nur bei Vertrauen in diese Quelle bestätigen. Die App führt die Projektdateien mit deinen Benutzerrechten aus. Dafür gelten dieselben [Voraussetzungen wie beim ersten Build](../README.md).
+1. Ohne neueres Update zeigt **Versionsverlauf** auch die Änderungen der vorherigen Versionen. Bei einer neueren Version stehen die Änderungen unter der Schaltfläche **Update installieren**. Prüfe Quelle und Version. In den Details steht der vollständige Commit. Den Build nur bei Vertrauen in diese Quelle bestätigen. Die App führt die Projektdateien mit deinen Benutzerrechten aus. Dafür gelten dieselben [Voraussetzungen wie beim ersten Build](../README.md).
 2. Nach **Ja, installieren** lädt das Updater-Fenster den bestätigten Stand, kompiliert ihn in einem privaten temporären Verzeichnis und prüft die Version der neuen Konsole. Die Anzeige nennt Phase, Baufortschritt, verstrichene Zeit und Alter der letzten Meldung. **Abbrechen** verwirft die Vorbereitung.
 3. Der Updater wartet auf laufende Vorgänge. Beim Beenden bleiben Rückfragen zu offenen Daten erhalten. Eine unbestätigte Rückgabe der Steuerung verhindert die Installation. Bei erfolgreicher Rückgabe ersetzt der Updater die Dateien, prüft die installierte Version und öffnet die App wieder.
 

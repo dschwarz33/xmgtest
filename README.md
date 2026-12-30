@@ -24,7 +24,7 @@ Die Abbildungen zeigen simulierte Messwerte. Welche Sensoren und Steuerfunktione
 Benötigt werden Linux, Git, ein C++20-Compiler, CMake ab 3.22, Ninja, pkg-config, Qt ab 6.4 mit Widgets, Core, Concurrent, Network, D-Bus und SVG sowie Python 3. Für die vollständigen Tests werden zusätzlich D-Bus, die Python-Bindungen für D-Bus und GObject sowie Node.js verwendet. XCB Present und NVML sind optional. Für USB-Aktionen sind UDisks2 und ein aktuelles `lsblk` erforderlich.
 
 ```sh
-git clone --branch release/v0.27.0 --single-branch https://github.com/dschwarz33/xmgtest.git
+git clone --branch release/v0.27.1 --single-branch https://github.com/dschwarz33/xmgtest.git
 cd xmgtest
 umask 077
 cmake --preset release

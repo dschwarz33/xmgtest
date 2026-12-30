@@ -1,4 +1,7 @@
 #include "control.hpp"
+#include "center_shell.hpp"
+#include <QTabWidget>
+#include <QFormLayout>
 #include "curvepage.hpp"
 #include "energypage.hpp"
 #include "gaming_page.hpp"
@@ -75,6 +78,7 @@ int main(int argc,char **argv) {
     for (const auto *key:{"HOME","XDG_CONFIG_HOME","XDG_STATE_HOME","XDG_RUNTIME_DIR"})
         assert(qputenv(key,root.path().toUtf8()));
     QApplication app(argc,argv);
+    app.setStyleSheet(center::styleSheet());
     Control control(nullptr,root.filePath("unused"));
     EnergyPage energy(control.profilePage());
     CurvePage cooling;
@@ -115,6 +119,11 @@ int main(int argc,char **argv) {
     assert(dialog);
     auto *oasis=dialog->findChild<QComboBox *>("modeOasis");
     assert(oasis && oasis->count()==5 && oasis->currentIndex()==0);
+    QCoreApplication::processEvents();
+    auto *form=dialog->findChild<QFormLayout *>();
+    assert(form);
+    const auto *caption=form->labelForField(oasis);
+    assert(caption && caption->isVisible() && caption->width()>=caption->minimumSizeHint().width());
     oasis->setCurrentIndex(oasis->findData("quiet"));
     dialog->findChild<QComboBox *>("modePower")->setCurrentText("Work");
     auto *wifi=dialog->findChild<QComboBox *>("modeWifi");
@@ -122,6 +131,10 @@ int main(int argc,char **argv) {
     assert(wifi->currentIndex()==0 && wifi->itemText(1)=="Gaming-WLAN" && !wifi->itemData(1).toUuid().isNull());
     wifi->setCurrentIndex(1);
     dialog->findChild<QCheckBox *>("modeNetwork")->setChecked(false);
+    if (auto *tabs=dialog->findChild<QTabWidget *>("modeSections")) {
+        assert(tabs->count()==2);
+        tabs->setCurrentIndex(1);
+    }
     auto *apps=dialog->findChild<QListWidget *>("modePrograms");
     waitFor([&]{return !apps->findItems("mode_panel_test",Qt::MatchExactly).empty();});
     for (int i=0;i<apps->count();++i) {
@@ -130,6 +143,8 @@ int main(int argc,char **argv) {
     }
     auto *selected=dialog->findChild<QCheckBox *>("modeSelectedOnly");
     selected->click();
+    QCoreApplication::processEvents();
+    assert(selected->isVisible() && selected->width()>=selected->minimumSizeHint().width());
     for (int i=0;i<apps->count();++i)
         assert(apps->item(i)->isHidden()==(apps->item(i)->text()!="mode_panel_test"));
     save(dialog)->click();

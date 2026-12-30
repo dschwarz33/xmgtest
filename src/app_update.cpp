@@ -89,7 +89,7 @@ AppUpdate::AppUpdate(QVBoxLayout *panel,QByteArray worker):QObject(panel),worker
     }
     buttons->addStretch();
     panel->addLayout(buttons);
-    changesTitle_=center::label(ui::tr("Änderungen in der installierten Version","Changes in the installed version"),"heading");
+    changesTitle_=center::label(ui::tr("Versionsverlauf","Version history"),"heading");
     panel->addSpacing(8);
     panel->addWidget(changesTitle_);
     changes_=new QPlainTextEdit;
@@ -100,8 +100,16 @@ AppUpdate::AppUpdate(QVBoxLayout *panel,QByteArray worker):QObject(panel),worker
     changes_->setMaximumHeight(165);
     QFile history(":/CHANGELOG.md");
     if (history.open(QIODevice::ReadOnly)) {
-        auto body=QString::fromUtf8(history.readAll()).section("## ",1,1);
-        localNotes_=body.remove("**").trimmed();
+        // Keep the newest lines. QPlainTextEdit otherwise trims the beginning
+        // when an embedded history exceeds its maximum block count.
+        QStringList lines;
+        while (!history.atEnd() && lines.size()<update_limits::maxNotes) {
+            auto line=QString::fromUtf8(history.readLine()).trimmed();
+            if (line.startsWith("# ") || line.isEmpty()) continue;
+            if (line.startsWith("## ")) line.remove(0,3);
+            lines.append(line.remove("**").remove('`'));
+        }
+        localNotes_=lines.join("\n");
         changes_->setPlainText(localNotes_);
     }
     panel->addWidget(changes_);
@@ -177,7 +185,7 @@ void AppUpdate::check() {
     candidate_.clear();
     sha_.clear();
     notes_.clear();
-    changesTitle_->setText(ui::tr("Änderungen in der installierten Version","Changes in the installed version"));
+    changesTitle_->setText(ui::tr("Versionsverlauf","Version history"));
     changes_->setPlainText(localNotes_);
     start({"check",KTC_VERSION});
 }
