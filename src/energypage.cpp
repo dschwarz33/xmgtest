@@ -3,7 +3,11 @@
 #include "energyview.hpp"
 #include "powermizer.hpp"
 #include "language.hpp"
-#include <QTabWidget>
+#include "mode_edit.hpp"
+#include <QDialog>
+#include <QTime>
+#include <QScrollArea>
+#include <QPushButton>
 #include "control.hpp"
 #include "limits.hpp"
 #include <QVBoxLayout>
@@ -16,6 +20,21 @@ namespace ktc {
 namespace {
 constexpr auto orange="#ffb573",mint="#58e0c0",blue="#89bdff",muted="#2b4756";
 constexpr int percent=100;
+QDialog *popup(QWidget *parent,QWidget *content,const QString &title) {
+    auto *dialog=new QDialog(parent);
+    dialog->setWindowTitle(title);
+    dialog->resize(1020,710);
+    auto *body=new QVBoxLayout(dialog);
+    auto *scroll=new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(content);
+    body->addWidget(scroll);
+    auto *close=new QPushButton(ui::tr("Schließen","Close"));
+    body->addWidget(close,0,Qt::AlignRight);
+    QObject::connect(close,&QPushButton::clicked,dialog,&QDialog::accept);
+    return dialog;
+}
 QVBoxLayout *box(QVBoxLayout *column,const QString &title) {
     auto *frame=new QFrame;
     frame->setObjectName("box");
@@ -63,35 +82,23 @@ void progress(QProgressBar *bar,const QJsonValue &value,double scale=percent) {
 }
 }
 EnergyPage::EnergyPage(QWidget *profile,QWidget *parent):QWidget(parent),profile_(profile) {
-    auto *outer=new QVBoxLayout(this);
-    outer->setContentsMargins(0,0,0,0);
-    tabs_=new QTabWidget;
-    outer->addWidget(tabs_);
-    auto *overview=new QWidget;
-    tabs_->addTab(overview,ui::tr("Übersicht","Overview"));
-    tabs_->addTab(tuned_=new TunedEditor,ui::tr("Fedora-Profile","Fedora profiles"));
-    tabs_->addTab(details_=new EnergyView,ui::tr("Profilprüfung","Profile details"));
-    tabs_->addTab(editor_=new EnergyEditor,ui::tr("Anwendungsprofile","Application profiles"));
-    auto *layout=new QVBoxLayout(overview);
+    tunedDialog_=popup(this,tuned_=new TunedEditor,ui::tr("Fedora-Profile","Fedora profiles"));
+    detailsDialog_=popup(this,details_=new EnergyView,ui::tr("Profilprüfung","Profile details"));
+    oldDialog_=popup(this,editor_=new EnergyEditor,ui::tr("Bisherige Anwendungsprofile","Legacy application profiles"));
+    auto *layout=new QVBoxLayout(this);
     layout->setContentsMargins(0,14,0,0);
     layout->setSpacing(12);
     auto *power=box(layout,{});
     auto *header=new QHBoxLayout;
-    cpu_=text(ui::tr("CPU-Paket","CPU package"),"heading");
-    cpu_->setStyleSheet("color:#ffb573");
+    cpu_=text("CPU","heading");
+    cpu_->setStyleSheet("color:#ffb573;font-size:23px");
     gpu_=text("GPU","heading");
-    gpu_->setStyleSheet("color:#58e0c0");
-    sum_=text("…","heading");
-    for (auto *value:{cpu_,sum_,gpu_}) value->setWordWrap(false);
-    header->addWidget(cpu_);
-    header->addStretch();
-    header->addWidget(sum_);
-    header->addStretch();
-    header->addWidget(gpu_);
+    gpu_->setStyleSheet("color:#58e0c0;font-size:23px");
+    for (auto *value:{cpu_,gpu_}) {
+        value->setWordWrap(false);
+        header->addWidget(value,1,Qt::AlignCenter);
+    }
     power->addLayout(header);
-    split_=gauge(power,ui::tr("Anteil des CPU-Pakets an der Summe von CPU und GPU","CPU package share of combined CPU and GPU power"),orange);
-    split_->setToolTip(ui::tr("Orange zeigt den CPU-Anteil, Grün den GPU-Anteil. Die Summe enthält nur diese beiden Messwerte. Sie entspricht nicht dem Verbrauch des gesamten Notebooks.","Orange shows CPU power and green shows GPU power. The total only covers these two components."));
-    power->addWidget(mizer_=new PowerMizer);
     auto *columns=new QHBoxLayout;
     columns->setSpacing(12);
     layout->addLayout(columns);
@@ -99,15 +106,24 @@ EnergyPage::EnergyPage(QWidget *profile,QWidget *parent):QWidget(parent),profile
     auto *right=new QVBoxLayout;
     columns->addLayout(left,1);
     columns->addLayout(right,1);
+    auto *presets=box(left,ui::tr("XMG-Energieprofile","XMG power profiles"));
+    summary_=text({},"plain");
+    summary_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    summary_->setWordWrap(true);
+    presets->addWidget(summary_);
+    auto *edit=new QPushButton(ui::tr("Profil erstellen oder bearbeiten …","Create or edit profile …"));
+    edit->setObjectName("editEnergy");
+    presets->addWidget(edit);
+    connect(edit,&QPushButton::clicked,this,[this]{modes::editPower(this,[this]{updatePresets();});});
+    auto *cpu=box(left,"AMD Ryzen");
+    cpuClock_=line(cpu,ui::tr("Auslastung und Takt","Utilization and clock"));
+    cpuGauge_=gauge(cpu,ui::tr("CPU-Auslastung","CPU load"),orange);
+    cpuMode_=line(cpu,ui::tr("Boost und EPP (CPU0)","Boost and EPP (CPU0)"));
     left->addWidget(profile);
     auto *supply=box(left,ui::tr("Stromversorgung","Power supply"));
     source_=line(supply,ui::tr("Versorgung","Source"));
     battery_=line(supply,ui::tr("Akku","Battery"));
     batteryGauge_=gauge(supply,ui::tr("Akkuladung","Battery level"),blue);
-    auto *cpu=box(left,"AMD Ryzen");
-    cpuMode_=line(cpu,ui::tr("Boost und EPP (CPU0)","Boost and EPP (CPU0)"));
-    amdState_=line(cpu,ui::tr("AMD-Status","AMD status"));
-    amdState_->setToolTip(ui::tr("Momentane AMD-Signale. Einzelne Meldungen erklären einen Takteinbruch nicht automatisch.","Current AMD signals. A single report may be unrelated to a clock drop."));
     left->addStretch();
     auto *nv=box(right,"NVIDIA GeForce");
     gpuClock_=line(nv,ui::tr("Auslastung und Takt","Utilization and clock"));
@@ -119,21 +135,62 @@ EnergyPage::EnergyPage(QWidget *profile,QWidget *parent):QWidget(parent),profile
     gpuTemp_=line(nv,ui::tr("Temperatur","Temperature"));
     powerd_=line(nv,ui::tr("Dienst nvidia-powerd","nvidia-powerd service"));
     powerd_->setToolTip(ui::tr("Der Dienststatus belegt keine momentane Leistungsverschiebung durch Dynamic Boost.","The service status alone cannot confirm a power shift through Dynamic Boost."));
-    nv->addWidget(text(ui::tr("Der Dienststatus allein zeigt keinen aktiven Boost an.","Service status alone cannot confirm an active boost.")));
-    auto *signalsBox=box(right,ui::tr("NVIDIA-Meldungen","NVIDIA signals"));
+    nv->addWidget(mizer_=new PowerMizer);
+    auto *alerts=box(right,ui::tr("Meldungen","Notifications"));
+    message_=line(alerts,"AMD");
+    diagnostic_=line(alerts,"NVIDIA");
+    auto *open=new QPushButton(ui::tr("In Diagnose ansehen","View in Diagnostics"));
+    open->setObjectName("openPowerDiagnostics");
+    alerts->addWidget(open);
+
+    diagnostics_=new QWidget(this);
+    auto *diagnosticLayout=new QVBoxLayout(diagnostics_);
+    diagnosticLayout->setContentsMargins(0,14,0,0);
+    auto *signalsBox=box(diagnosticLayout,ui::tr("Aktuelle Meldungen · AMD und NVIDIA","Live signals · AMD and NVIDIA"));
+    snapshot_=text({},"notice");
+    snapshot_->setHidden(true);
+    signalsBox->addWidget(snapshot_);
+    amdState_=line(signalsBox,ui::tr("AMD-Status","AMD status"));
+    amdState_->setWordWrap(true);
     gpuThermal_=line(signalsBox,ui::tr("Thermische Drosselung","Thermal throttling"));
     gpuPower_=line(signalsBox,ui::tr("Leistungsgrenze","Power limit"));
     gpuBrake_=line(signalsBox,ui::tr("Externes Bremssignal","External power brake"));
+    connect(open,&QPushButton::clicked,this,[this]{
+        QStringList active;
+        if (message_->property("active").toBool()) active<<"AMD · "+amdState_->text();
+        if (gpuThermal_->property("active").toBool()) active<<ui::tr("NVIDIA thermisch","NVIDIA thermal");
+        if (gpuPower_->property("active").toBool()) active<<ui::tr("NVIDIA Leistungsgrenze","NVIDIA power limit");
+        if (gpuBrake_->property("active").toBool()) active<<ui::tr("NVIDIA Bremssignal","NVIDIA power brake");
+        snapshot_->setVisible(!active.isEmpty());
+        snapshot_->setText(ui::tr("Beim Öffnen um ","When opened at ")+QTime::currentTime().toString("HH:mm:ss")+"   ·   "+active.join("   ·   "));
+        if (openDiagnostics) openDiagnostics();
+    });
+    signalsBox->addWidget(text(ui::tr("Ein aktives Signal allein erklärt keinen Takteinbruch.","One active signal alone cannot explain a clock drop.")));
     right->addStretch();
     layout->addStretch();
 }
 
-void EnergyPage::showProfiles() {
-    tabs_->setCurrentWidget(editor_);
+void EnergyPage::showProfiles() {oldDialog_->open();}
+void EnergyPage::showDetails() {detailsDialog_->open();}
+void EnergyPage::showTuned() {tunedDialog_->open();}
+void EnergyPage::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    updatePresets();
+}
+void EnergyPage::updatePresets() {
+    const auto config=modes::load();
+    summary_->setText(config ? ui::tr("%1 Profile   ·   Fedora, AMD und NVIDIA","%1 profiles   ·   Fedora, AMD and NVIDIA").arg(config->powers.size()) :
+                      ui::tr("Profildatei nicht lesbar.","Profile file unreadable."));
+}
+bool EnergyPage::reserveModes(bool reserve) {
+    if ((reserve && mizer_->busy()) || !editor_->manageModes(reserve)) return false;
+    managed_=reserve;
+    mizer_->setEnabled(!reserve && editor_->isEnabled());
+    return true;
 }
 void EnergyPage::benchmarkActive(bool active) {
     profile_->setEnabled(!active);
-    mizer_->setEnabled(!active);
+    mizer_->setEnabled(!active && !managed_);
     editor_->setEnabled(!active || ruleActive());
     details_->benchmarkSample({});
 }
@@ -156,15 +213,8 @@ void EnergyPage::push(const QJsonObject &s) {
     tuned_->setProfile(value("profile").toString());
     cpu_->setText(ui::tr("CPU-Paket   ","CPU package   ")+reading(value("cpu_w"),"W",1));
     gpu_->setText("GPU   "+reading(value("gpu_w"),"W",1));
-    const auto cpu=value("cpu_w").toDouble(-1),gpu=value("gpu_w").toDouble(-1);
-    const bool known=cpu>=0 && gpu>=0 && cpu+gpu>0;
-    sum_->setText(ui::tr("Summe   ","Total   ")+(known?reading(cpu+gpu,"W",1):QString(ui::tr("k. A.","N/A"))));
-    if (known!=split_->property("known").toBool()) {
-        split_->setProperty("known",known);
-        split_->setStyleSheet(QString("QProgressBar{border:0;border-radius:4px;background:%1}"
-                                      "QProgressBar::chunk{border-radius:4px;background:%2}").arg(known?mint:muted,orange));
-    }
-    progress(split_,cpu,known?cpu+gpu:0.);
+    cpuClock_->setText(reading(value("cpu_pct"),"%")+"   ·   "+reading(value("cpu_mhz"),"MHz"));
+    progress(cpuGauge_,value("cpu_pct"));
     source_->setText(value("ac_online").isBool()?(value("ac_online").toBool()?ui::tr("Netzbetrieb","AC power"):ui::tr("Netz getrennt","Disconnected")):ui::tr("Unbekannt","Unknown"));
     const auto status=value("battery_status").toString();
     const auto label=status=="Full"?ui::tr("Voll","Full"):status=="Charging"?ui::tr("Wird geladen","Charging"):status=="Discharging"?ui::tr("Entlädt","Discharging"):
@@ -187,5 +237,10 @@ void EnergyPage::push(const QJsonObject &s) {
     signalState(gpuThermal_,value("gpu_thermal"));
     signalState(gpuPower_,value("gpu_power_cap"));
     signalState(gpuBrake_,value("gpu_power_brake"));
+    signalState(message_,raw<0?QJsonValue{}:QJsonValue(raw>0));
+    const auto thermal=value("gpu_thermal"),power=value("gpu_power_cap"),brake=value("gpu_power_brake");
+    const bool report=thermal.toBool() || power.toBool() || brake.toBool();
+    const bool complete=thermal.isBool() && power.isBool() && brake.isBool();
+    signalState(diagnostic_,report || complete ? QJsonValue(report) : QJsonValue{});
 }
 }

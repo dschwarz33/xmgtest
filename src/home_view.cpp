@@ -674,39 +674,6 @@ QWidget *View::updates() {
     return page;
 }
 
-QWidget *View::gamer() {
-    auto *page=new QWidget;
-    auto *layout=pageLayout(page);
-    auto *top=panel(layout,22);
-    auto *head=heading(top,Icon::Game,ui::tr("Anwendungsprofile","Application profiles"));
-    head->addStretch();
-    head->addWidget(gamerState_=label({},"notice"));
-    auto *intro=label(ui::tr("Wähle unter Energie ein Anwendungsprofil für Steam oder ein Spiel. Die WLAN-Automatik lässt sich separat einrichten.",
-                              "Choose a profile for Steam or a game under Power. Wi-Fi automation is configured separately."),"dim");
-    intro->setWordWrap(true);
-    top->addWidget(intro);
-    auto *profiles=new QHBoxLayout;
-    profiles->addWidget(automation_=label({},"medium"),1);
-    auto *manage=action(Icon::Arrow,ui::tr("Profile verwalten","Manage profiles"));
-    connect(manage,&QPushButton::clicked,this,[this]{if (manageProfiles) manageProfiles();});
-    profiles->addWidget(manage);
-    top->addLayout(profiles);
-    const auto section=[&](Icon glyph,const QString &name,const QString &key) {
-        auto *body=panel(layout,20);
-        auto *bar=heading(body,glyph,name);
-        bar->addStretch();
-        bar->addWidget(link(shell_,ui::tr("Öffnen","Open"),key));
-        auto *line=label(none,"dim");
-        line->setWordWrap(true);
-        body->addWidget(line);
-        return line;
-    };
-    fans_=section(Icon::Fan,ui::tr("Kühlung","Cooling"),"cooling");
-    power_=section(Icon::Power,ui::tr("Energie","Power"),"energy");
-    wifi_=section(Icon::Network,ui::tr("Netzwerk","Network"),"gaming");
-    layout->addStretch();
-    return page;
-}
 void View::samples(const QJsonObject &row) {
     int remaining=curve::maxAgeMs;
     const auto net=liveNetwork(row,remaining);
@@ -737,23 +704,16 @@ void View::show(const QJsonObject &fresh,const QJsonObject &network,const QJsonO
                            tx.isDouble()?"↑ "+transfer(tx.toDouble()):none,connection);
     const bool wifi=gaming["profile_confirmed"]==true;
     const bool automatic=gaming["mode"]=="automatic";
-    const bool active=wifi || !app.name.isEmpty();
+    const bool active=app.managed ? app.name=="Gamer" : wifi || !app.name.isEmpty();
     const bool unclear=gaming["uncertain"]==true || (gaming["mode"]!="off" && !gaming["fresh"].toBool());
-    const auto status=active?ui::tr("Aktiv","Active"):unclear?ui::tr("Unbestätigt","Unconfirmed"):
+    const auto status=app.managed && !app.name.isEmpty()?app.name:active?ui::tr("Aktiv","Active"):unclear?ui::tr("Unbestätigt","Unconfirmed"):
         app.busy?ui::tr("Wechsel läuft","Switching"):(automatic || app.ready)?ui::tr("Bereit","Ready"):ui::tr("Aus","Off");
-    const auto detail=!app.name.isEmpty()?ui::tr("Anwendungsprofil · ","Application profile · ")+app.name:
+    const auto detail=app.managed && !app.name.isEmpty()?ui::tr("Fedora-Profil · ","Fedora profile · ")+profile:
+        !app.name.isEmpty()?ui::tr("Anwendungsprofil · ","Application profile · ")+app.name:
         wifi?ui::tr("WLAN-Profil aktiv","Wi-Fi profile active"):
         app.ready?ui::tr("Automatik wartet auf eine Anwendung","Waiting for an application"):
         ui::tr("Profile für Kühlung, Energie und Netzwerk","Cooling, power and network profiles");
     banner_->status(status,detail,active);
-    gamerState_->setText(!app.name.isEmpty()?ui::tr("Aktiv","Active"):app.busy?ui::tr("Wechsel läuft","Switching"):
-                         app.ready?ui::tr("Bereit","Ready"):ui::tr("Inaktiv","Inactive"));
-    automation_->setText(app.name.isEmpty()?ui::tr("Kein aktives Anwendungsprofil","No active application profile"):app.name);
-    power_->setText(ui::tr("Fedora-Profil  ·  ","Fedora profile  ·  ")+profile);
-    const auto fan=fresh["fan_mode"];
-    fans_->setText(fan=="program"?ui::tr("Programmsteuerung","Application control"):
-                   fan=="mainboard"?ui::tr("Mainboard","Firmware"):ui::tr("Steuerung nicht bestätigt","Control unconfirmed"));
-    wifi_->setText(wifi?ui::tr("WLAN-Profil bestätigt","Wi-Fi profile confirmed"):unclear?ui::tr("Status unbestätigt","Status unconfirmed"):
-                   automatic?ui::tr("WLAN-Automatik eingeschaltet","Wi-Fi automation enabled"):ui::tr("WLAN-Automatik aus","Wi-Fi automation off"));
+
 }
 }

@@ -21,6 +21,7 @@
 #include "net_view.hpp"
 #include "diagnosticpanel.hpp"
 #include "energypage.hpp"
+#include "mode_panel.hpp"
 #include "energypolicy.hpp"
 #include "healthview.hpp"
 #include "coolingpage.hpp"
@@ -155,6 +156,8 @@ class Dashboard final:public QMainWindow {
     HealthView *health;
     home::View *home_;
     EnergyPage *energy;
+    ModePanel *modes_;
+    bool curveAlias=false;
     RunView *benchmark;
     SettingsPage *settings;
     CoolingPage *performance;
@@ -242,28 +245,32 @@ public:
 #endif
         energy=new EnergyPage(control->profilePage());
         settings=new SettingsPage(curvePage->loginOptions());
-        home_->manageProfiles=[this]{showEnergy();energy->showProfiles();};
-        auto *curves=new QPushButton(ui::tr("Lüfterkurven","Fan curves"));
-        curves->setObjectName("route");
-        curves->setIcon(center::icon(center::Icon::Chart,QColor("#6ce9b8")));
-        connect(curves,&QPushButton::clicked,this,&Dashboard::showCurves);
-        if (auto *layout=qobject_cast<QVBoxLayout *>(control->layout()))
-            layout->insertWidget(0,curves,0,Qt::AlignLeft);
+        control->editFedora=[this]{energy->showTuned();};
+        control->inspectFedora=[this]{energy->showDetails();};
+        energy->openDiagnostics=[this]{shell_->go("system");};
+        auto *systemPage=new QWidget;
+        auto *systemLayout=new QVBoxLayout(systemPage);
+        systemLayout->setContentsMargins(0,0,0,0);
+        systemLayout->addWidget(energy->diagnostics());
+        systemLayout->addWidget(health,1);
+        modes_=new ModePanel(energy,curvePage,gamingPage,localSession);
+        control->layout()->addWidget(curvePage);
+        static_cast<QVBoxLayout *>(control->layout())->addStretch();
         using center::Group;
         shell_->add(Group::Dashboard,"dashboard","Home",home_->dashboard());
         shell_->add(Group::Dashboard,"processes",ui::tr("Prozesse","Processes"),home_->processes());
         shell_->add(Group::Dashboard,"update","Update",home_->updates());
-        shell_->add(Group::Gamer,"gamermode",ui::tr("Übersicht","Overview"),home_->gamer());
+        shell_->add(Group::Gamer,"gamermode",ui::tr("Übersicht","Overview"),modes_);
         shell_->add(Group::Gamer,"cooling",ui::tr("Kühlung","Cooling"),control);
         shell_->add(Group::Gamer,"energy",ui::tr("Energie","Power"),energy);
         shell_->add(Group::Gamer,"gaming",ui::tr("Netzwerk","Network"),gamingPage);
         shell_->add(Group::Diagnostics,"diagnostics",ui::tr("Live-Diagramme","Live charts"),diagnosticPanel);
         shell_->add(Group::Diagnostics,"measurements",ui::tr("Messung","Recording"),measurePage());
         shell_->add(Group::Diagnostics,"incidents",ui::tr("Vorfälle","Incidents"),diagnosis);
-        shell_->add(Group::Diagnostics,"curves",ui::tr("Lüfterkurven","Fan curves"),curvePage);
+
         shell_->add(Group::Diagnostics,"performance",ui::tr("Kühlleistung","Cooling performance"),performance);
         shell_->add(Group::Diagnostics,"network",ui::tr("Netzwerk","Network"),netView);
-        shell_->add(Group::Diagnostics,"system","System",health);
+        shell_->add(Group::Diagnostics,"system","System",systemPage);
         shell_->add(Group::Benchmark,"benchmark","Benchmark",benchmark);
         shell_->add(Group::Oasis,"oasis","OASIS",control->oasisPage());
         shell_->add(Group::Settings,"settings",ui::tr("Einstellungen","Settings"),settings);
@@ -288,8 +295,9 @@ public:
             },[this](quint64 token){curvePage->stopApplication(token);});
             connect(curvePage,&CurvePage::manualHandback,energy,&EnergyPage::manualHandback);
             connect(curvePage,&CurvePage::applicationEnded,energy,&EnergyPage::coolingEnded);
+            modes_->start();
         }
-        benchmark->ruleActive=[this]{return energy->changing() || control->profileBusy();};
+        benchmark->ruleActive=[this]{return modes_->reserved() || energy->changing() || control->profileBusy();};
         connect(runStatus,&QPushButton::clicked,this,[this]{showBenchmark();});
         connect(stopRun,&QPushButton::clicked,benchmark,&RunView::cancel);
         connect(benchmark,&RunView::cancellableChanged,stopRun,&QPushButton::setEnabled);
@@ -342,6 +350,7 @@ public:
                                            ui::tr("Autostart deaktiviert.","Autostart off.")) : result["message"].toString());
         });
         connect(shell_,&center::Shell::changed,this,[this,syncStartup] {
+            curveAlias=false;
             if (currentPage()=="settings") {
                 syncStartup(autostart());
                 curvePage->syncLogin();
@@ -364,6 +373,7 @@ public:
         connect(qApp,&QCoreApplication::aboutToQuit,this,[this] {
             if (!shutdown.started()) startShutdown();
             shutdown.drainOnExit();
+            modes_->finish(true);
             benchmark->drainOnExit();
             home_->drainOnExit();
         });
@@ -378,11 +388,14 @@ public:
     void showDiagnostics() {shell_->go("diagnostics");}
     void showEnergy() {shell_->go("energy");}
     void showBenchmark() {shell_->go("benchmark");}
-    void showCurves() {shell_->go("curves");}
+    void showCurves() {
+        shell_->go("cooling");
+        curvePage->openEditor();
+        curveAlias=true;
+    }
     void preparePreview() {
         // Allow the local profile map to populate, then collect Home data.
         showEnergy();
-        if (auto *sub=energy->findChild<QTabWidget *>()) sub->setCurrentIndex(1);
         shell_->go("dashboard");
     }
     void preview(const QString &folder) {
@@ -391,23 +404,20 @@ public:
             grab().save(folder+"/KeyTempControl-"+name+".png");
         };
         // Keep the original numbered previews available to existing users.
-        if (auto *sub=energy->findChild<QTabWidget *>()) sub->setCurrentIndex(0);
         const QStringList previous{"dashboard","diagnostics","cooling","energy","gaming","benchmark","oasis","settings"};
         auto order=console::pages;
         // Capture both consumers of the live process snapshot before leaving Dashboard.
         order.move(order.indexOf("processes"),1);
         for (const auto &name:order) {
-            if (!shell_->go(name)) continue;
+            if (name=="curves") showCurves();
+            else if (!shell_->go(name)) continue;
             capture(name);
             const auto idx=previous.indexOf(name);
             if (idx>=0) capture(QString::number(idx+1));
         }
         showEnergy();
-        if (auto *sub=energy->findChild<QTabWidget *>()) {
-            sub->setCurrentIndex(1);capture("Fedora");
-            sub->setCurrentIndex(sub->count()-2);capture("Energie");
-            sub->setCurrentIndex(sub->count()-1);capture("Profile");
-        }
+        capture("Energie");
+        shell_->go("gamermode");capture("Profile");
         showCurves();capture("Kurven");
         shell_->go("performance");capture("Kuehlleistung");
         shell_->go("network");capture("Netzwerk");
@@ -415,7 +425,7 @@ public:
         shell_->go("incidents");capture("Vorfaelle");
     }
 private:
-    QString currentPage() const {return shell_->current();}
+    QString currentPage() const {return curveAlias && shell_->current()=="cooling" ? QString("curves") : shell_->current();}
     bool unavailable() const {
         return recording.confirming() || shutdown.started() || explicitQuit || confirmingClose ||
                closeAfterRun || qApp->activeModalWidget();
@@ -441,7 +451,8 @@ private:
                 if (!diagnosis->applyTrace(action,value))
                     return refuse("Trace bereits geändert, belegt oder nicht verfügbar.");
             } else if (action=="show") {
-                if (shell_->go(value)) restore();
+                if (value=="curves") {showCurves();restore();}
+                else if (shell_->go(value)) restore();
                 if (currentPage()!=value) return refuse("Seitenwechsel unbestätigt.");
             } else {
                 const bool on=action=="start";
@@ -716,8 +727,9 @@ private:
                                    d["cpu_mhz"].isDouble() || d["gpu_w"].isDouble();
         shell_->live(mode,readingsPresent?timestamp.toLocalTime().toString("HH:mm:ss"):QString{});
         home_->show(d,net,gamingPage->consoleStatus(),mode,
-                    {energy->activeName(),energy->ruleActive(),energy->automationReady()});
-        if (currentPage()=="energy") energy->push(d);
+                    {modes_->reserved()?modes_->activeName():energy->activeName(),energy->ruleActive(),
+                     modes_->automatic() || energy->automationReady(),modes_->reserved()});
+        if (currentPage()=="energy" || currentPage()=="system") energy->push(d);
         if (!graph->isVisible()) return;
         cards[0].set(format(d["cpu_c"]," °C",1),"CCD 1 / 2   "+format(d["ccd1_c"])+" / "+format(d["ccd2_c"]," °C"));
         cards[1].set(format(d["gpu_c"]," °C",1),ui::tr("Auslastung   ","Utilization   ")+format(d["gpu_pct"]," %"));
@@ -738,6 +750,7 @@ private:
     }
     void startShutdown() {
         home_->shutdown();
+        modes_->shutdown();
         gamingPage->shutdown();
         if (network) network->shutdown();
         diagnosis->setClosing(true);
@@ -763,8 +776,14 @@ private:
             QTimer::singleShot(gaming::limits::recheck,this,&Dashboard::finishShutdown);
             return;
         }
+        if (!modes_->finish()) {
+            closingMessage->setText(ui::tr("NVIDIA-Modus wird zurückgegeben …","Restoring NVIDIA mode …"));
+            QTimer::singleShot(gaming::limits::recheck,this,&Dashboard::finishShutdown);
+            return;
+        }
         auto error=monitor.shutdownError();
         if (!error.isEmpty()) error+=ui::tr("\nBitte den Lüfterstatus prüfen.","\nCheck the fan status.");
+        if (!modes_->shutdownError().isEmpty()) error+="\n"+modes_->shutdownError();
         if (gamingPage->uncertain()) {
             if (!error.isEmpty()) error+="\n";
             error+=ui::tr("WLAN-Profilwechsel unbestätigt. Bitte das aktive WLAN prüfen.",
@@ -787,7 +806,7 @@ private:
     }
     void closeEvent(QCloseEvent *event) override {
         if (shutdown.started()) {
-            const bool done=shutdown.joined() && gamingPage->settled() && !home_->updater()->installing();
+            const bool done=shutdown.joined() && gamingPage->settled() && modes_->finish() && !home_->updater()->installing();
             event->setAccepted(done);
             if (done) QCoreApplication::quit();
             return;

@@ -22,6 +22,8 @@ struct ProfileChoice {
     QUuid id;
     QString name;
     bool active=false;
+    // Even the legacy picker alias has an exact UUID for new mode approvals.
+    QUuid savedId{};
 };
 
 // Single-owner, worker-only API. Keep the same instance until hand-back.

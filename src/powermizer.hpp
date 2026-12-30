@@ -24,6 +24,15 @@ struct Result {
     QString note;
 };
 [[nodiscard]] int parse(const QByteArray &output);
+struct Applied {
+    int previous=unknown,selected=unknown;
+    QString error;
+    [[nodiscard]] bool changed() const {return supported(previous) && previous!=selected;}
+};
+// Worker only. Restore uses the exact value observed after our own write.
+[[nodiscard]] Applied apply(int target,const std::shared_ptr<std::atomic<Phase>> &phase,
+                            const QString &program="/usr/bin/nvidia-settings");
+[[nodiscard]] QString restore(const Applied &state,const QString &program="/usr/bin/nvidia-settings");
 
 // The actual caller owns ktc-cooling.lock for the full transaction. Always
 // read back, even if the assignment timed out with an uncertain outcome.

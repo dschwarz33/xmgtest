@@ -289,7 +289,7 @@ struct Network::State {
             for (const auto &candidate:candidates) {
                 if (duplicates.contains(candidate.name) || !safeLabel(candidate.name) || !fits(candidate)) continue;
                 display.append({candidate.name==nm::gamingName?QUuid{}:candidate.uuid,
-                                candidate.name,candidate.path==current.path});
+                                candidate.name,candidate.path==current.path,candidate.uuid});
             }
         }
         const bool compatible=fits(target) &&

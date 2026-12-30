@@ -11,6 +11,8 @@ struct Options {
     bool probe=false,guard=false;
     Mode mode=Mode::Automatic;
     QUuid profile{};
+    // Monitoring and scan control alone must never re-associate the radio.
+    bool allowSwitch=false;
     bool operator==(const Options &) const=default;
 };
 struct Status {

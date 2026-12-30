@@ -159,6 +159,8 @@ int main(int argc,char **argv) {
         auto *toggle=control<QPushButton>(page,"gamingToggle");
         assert(page.settled() && control<QLineEdit>(page,"gamingExecutable")->text()==game);
         mode->setCurrentIndex(mode->findData(int(Mode::Manual)));
+        assert(!profiles->isEnabled());
+        control<QCheckBox>(page,"allowWifiSwitch")->click();
         waitFor([&]{return profiles->isEnabled() && profiles->count()==2;});
         const auto bound=profiles->findData(privateId);
         assert(bound>0);
@@ -192,7 +194,7 @@ int main(int argc,char **argv) {
         waitFor([&]{return profiles->isEnabled();});
         answer(control<QPushButton>(again,"gamingToggle"),QMessageBox::Yes,privateName);
         prefs.sync();
-        assert(!prefs.contains(key) && prefs.contains("gaming/consent-v2"));
+        assert(!prefs.contains(key) && prefs.contains("gaming/consent-v3"));
         again.shutdown();
         waitFor([&]{return again.settled();});
     }

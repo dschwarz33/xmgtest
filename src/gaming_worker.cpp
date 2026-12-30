@@ -103,12 +103,22 @@ public:
         const bool owed=session.owns();
         const bool inspect=session.pending() || old==Phase::Active ||
             (old==Phase::Waiting && playing && !stop.stop_requested());
-        const auto wifi=inspect ? net.read() : Wifi{};
+        auto wifi=inspect ? net.read() : Wifi{};
+        if (!options.allowSwitch && wifi.connected) {
+            // Observe the existing link. A different saved profile can cause
+            // a full disconnect even when both profiles use the same AP.
+            wifi.target=wifi.profile;
+            wifi.gaming=wifi.eligible=true;
+        }
         const auto now=bootMs();
         const auto step=session.update(wifi,playing && !stop.stop_requested(),now);
         if (session.phase()!=Phase::Active || stop.stop_requested()) release();
         if (step.event) note(*step.event);
         if (step.action!=Action::None) {
+            if (!options.allowSwitch) {
+                (void)session.block(Event::Conflict);
+                return;
+            }
             const bool restore=step.action==Action::Restore;
             const auto path=net.activate(wifi,restore,session.original(),restore?std::stop_token{}:stop);
             if (!session.dispatched(path,bootMs())) {

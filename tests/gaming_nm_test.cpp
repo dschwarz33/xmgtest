@@ -377,7 +377,7 @@ void exercise(QDBusConnection &bus,const QString &address) {
     const auto choices=[] {return worker([]{return Network::choices();});};
     auto choicesNow=choices();
     assert(choicesNow.size()==1 && choicesNow.first().id.isNull() &&
-           choicesNow.first().name==nm::gamingName && !choicesNow.first().active);
+           choicesNow.first().name==nm::gamingName && choicesNow.first().savedId==QUuid(second) && !choicesNow.first().active);
     fake.profileName="Other saved Wi-Fi";
     ++fake.revision;
     choicesNow=choices();

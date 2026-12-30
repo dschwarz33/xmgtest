@@ -20,7 +20,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScopedValueRollback>
-#include <QScrollArea>
+#include "center_art.hpp"
 #include <QSettings>
 #include <QTableWidget>
 #include <QTimer>
@@ -35,6 +35,8 @@ constexpr auto consentKey="gaming/consent-v1";
 // A prior version must never interpret explicit profile consent as permission
 // for its default Gaming-WLAN profile. Never write both keys together.
 constexpr auto profileKey="gaming/consent-v2";
+// Older clients would interpret monitor-only approval as a switch request.
+constexpr auto currentKey="gaming/consent-v3";
 // Drafts never confer permission, even when they describe automatic mode.
 constexpr auto draftKey="gaming/draft-v1";
 // Debounce consecutive edits to avoid writing per keystroke.
@@ -61,7 +63,7 @@ QString modeKey(Mode mode) {
     return {};
 }
 QByteArray encode(const Options &o,bool draft) {
-    QJsonObject record{{"game",o.executable},{"probe",o.probe},{"guard",o.guard}};
+    QJsonObject record{{"game",o.executable},{"probe",o.probe},{"guard",o.guard},{"switch",o.allowSwitch}};
     if (!o.profile.isNull()) record.insert("profile",o.profile.toString(QUuid::WithoutBraces));
     if (draft) record.insert("mode",modeKey(o.mode));
     else record.insert("enabled",true);
@@ -71,13 +73,15 @@ std::optional<Options> load(bool draft=false) {
     auto store=preferences();
     store.setFallbacksEnabled(false);
     const bool bound=store.contains(profileKey);
-    if (!draft && bound && store.contains(consentKey)) return {};
-    const auto bytes=store.value(draft?draftKey:bound?profileKey:consentKey).toByteArray();
+    const bool current=store.contains(currentKey);
+    if (!draft && int(current)+int(bound)+int(store.contains(consentKey))>1) return {};
+    const auto bytes=store.value(draft?draftKey:current?currentKey:bound?profileKey:consentKey).toByteArray();
     if (store.status()!=QSettings::NoError || bytes.isEmpty() || bytes.size()>maxPreferenceBytes) return {};
     const auto data=QJsonDocument::fromJson(bytes).object();
     const auto game=data.value("game").toString();
     if (!apps::validExecutable(game) || !data.value("probe").isBool() || !data.value("guard").isBool()) return {};
     Options result{game,data.value("probe").toBool(),data.value("guard").toBool()};
+    if (draft || current) result.allowSwitch=data.value("switch")==true;
     if (data.contains("profile")) {
         const auto id=data.value("profile").toString();
         result.profile=QUuid(id);
@@ -89,7 +93,7 @@ std::optional<Options> load(bool draft=false) {
         else if (mode=="manual") result.mode=Mode::Manual;
         else if (mode!="automatic") return {};
     } else if (data.value("enabled")!=true || data.contains("mode") ||
-               bound==result.profile.isNull()) return {};
+               (!current && bound==result.profile.isNull()) || (current && !data.value("switch").isBool())) return {};
     return result;
 }
 bool saveConsent(const std::optional<Options> &approved) {
@@ -97,9 +101,10 @@ bool saveConsent(const std::optional<Options> &approved) {
     store.setFallbacksEnabled(false);
     store.remove(consentKey);
     store.remove(profileKey);
+    store.remove(currentKey);
     if (approved) {
         const auto &o=*approved;
-        store.setValue(o.profile.isNull()?consentKey:profileKey,encode(o,false));
+        store.setValue(currentKey,encode(o,false));
     }
     store.sync();
     return store.status()==QSettings::NoError && load()==approved;
@@ -183,31 +188,54 @@ QString phaseName(const Status &s,bool automatic) {
 }
 Page::Page(std::shared_ptr<netdiag::Feed> feed,QWidget *parent)
     :QWidget(parent),feed_(std::move(feed)) {
-    auto *layout=new QVBoxLayout(this);
-    layout->setContentsMargins(0,0,0,0);
-    auto *area=new QScrollArea;
-    area->setFrameShape(QFrame::NoFrame);
-    area->setWidgetResizable(true);
-    layout->addWidget(area);
-    auto *body=new QWidget;
-    auto *box=new QVBoxLayout(body);
-    area->setWidget(body);
+    auto *box=new QVBoxLayout(this);
+    box->setContentsMargins(0,14,0,0);
+    box->setSpacing(13);
+    auto *stats=new QHBoxLayout;
+    stats->setSpacing(12);
+    box->addLayout(stats);
+    const auto stat=[&](center::Icon icon,const QString &caption,const QString &color) {
+        auto *tile=new QFrame;
+        tile->setObjectName("box");
+        auto *group=new QVBoxLayout(tile);
+        group->setContentsMargins(16,12,16,12);
+        auto *header=new QHBoxLayout;
+        header->addWidget(center::symbol(icon,QColor(color)));
+        auto *name=new QLabel(caption);
+        name->setObjectName("sub");
+        header->addWidget(name,1);
+        group->addLayout(header);
+        auto *value=label(group,{},"metric");
+        value->setStyleSheet("color:"+color);
+        stats->addWidget(tile,1);
+        return value;
+    };
+    latency_=stat(center::Icon::Network,ui::tr("Router-Latenz","Router latency"),"#6ce9b8");
+    counts_=stat(center::Icon::Refresh,ui::tr("WLAN-Scans","Wi-Fi scans"),"#89bdff");
+    spikes_=stat(center::Icon::Pulse,ui::tr("Spitzen über %1 ms","Spikes over %1 ms").arg(limits::spikeMs),"#ffb573");
+    nearby_=stat(center::Icon::Chart,ui::tr("Nahe am Scanende","Near scan end"),"#dae4ef");
+    nearby_->setToolTip(ui::tr("Spitzen bis eine Sekunde vor oder nach dem Ende eines Scans.",
+                               "Spikes within one second of scan completion."));
     auto *card=new QFrame;
     card->setObjectName("box");
     auto *inside=new QVBoxLayout(card);
+    inside->setContentsMargins(18,14,18,14);
+    inside->setSpacing(9);
     box->addWidget(card);
     auto *top=new QHBoxLayout;
     inside->addLayout(top);
-    auto *heading=new QLabel(ui::tr("Gaming-Modus","Gaming mode"));
-    heading->setObjectName("title");
+    auto *heading=new QLabel(ui::tr("Netzwerk-Gaming","Network gaming"));
+    heading->setObjectName("heading");
     top->addWidget(heading);
     top->addStretch();
     button_=new QPushButton;
     button_->setObjectName("gamingToggle");
     top->addWidget(button_);
     phase_=label(inside,{},"notice");
-    auto *form=new QGridLayout;
-    inside->addLayout(form);
+    standalone_=new QWidget;
+    auto *form=new QGridLayout(standalone_);
+    form->setContentsMargins(0,0,0,0);
+    inside->addWidget(standalone_);
     mode_=new QComboBox;
     mode_->setObjectName("gamingMode");
     mode_->addItem(ui::tr("Standard · WLAN unverändert","Standard · leave Wi-Fi unchanged"),int(Mode::Standard));
@@ -227,7 +255,9 @@ Page::Page(std::shared_ptr<netdiag::Feed> feed,QWidget *parent)
     game_->setMaxLength(apps::maxExecutable);
     form->addWidget(new QLabel(ui::tr("WLAN-Modus","Wi-Fi mode")),0,0);
     form->addWidget(mode_,0,1,1,2);
-    form->addWidget(new QLabel(ui::tr("WLAN-Profil","Wi-Fi profile")),1,0);
+    switch_=new QCheckBox(ui::tr("Profil wechseln","Switch profile"));
+    switch_->setObjectName("allowWifiSwitch");
+    form->addWidget(switch_,1,0);
     form->addWidget(profile_,1,1);
     form->addWidget(reload_,1,2);
     form->addWidget(gameLabel_,2,0);
@@ -240,15 +270,22 @@ Page::Page(std::shared_ptr<netdiag::Feed> feed,QWidget *parent)
     probe_->setObjectName("gamingProbe");
     guard_->setObjectName("gamingGuard");
     probe_->setChecked(true);
-    inside->addWidget(probe_);
-    inside->addWidget(guard_);
+    auto *options=new QHBoxLayout;
+    probe_->setToolTip(probe_->text());
+    guard_->setToolTip(guard_->text());
+    probe_->setText(ui::tr("Router-Latenz messen","Measure router latency"));
+    guard_->setText(ui::tr("Zusätzliche WLAN-Scans begrenzen","Limit extra Wi-Fi scans"));
+    options->addWidget(probe_);
+    options->addWidget(guard_);
+    inside->addLayout(options);
     guardState_=label(inside,{});
     notice_=label(inside,{},"notice");
-    latency_=label(box,{},"heading");
-    counts_=label(box,{});
-    label(box,ui::tr("Paketverlust und Verlauf findest du in der Netzwerkdiagnose.",
-                     "See network diagnostics for packet loss and history."));
-    label(box,ui::tr("Ereignisse · neueste zuerst","Events · newest first"),"heading");
+    auto *monitor=new QFrame;
+    monitor->setObjectName("box");
+    box->addWidget(monitor,1);
+    auto *live=new QVBoxLayout(monitor);
+    live->setContentsMargins(18,14,18,14);
+    label(live,ui::tr("Ereignisse · neueste zuerst","Events · newest first"),"heading");
     table_=new QTableWidget(0,columns);
     table_->setObjectName("gamingEvents");
     table_->setMinimumHeight(minTableHeight);
@@ -259,8 +296,9 @@ Page::Page(std::shared_ptr<netdiag::Feed> feed,QWidget *parent)
     table_->setColumnWidth(timeIndex,timeColumn);
     table_->setColumnWidth(levelIndex,levelColumn);
     table_->horizontalHeader()->setStretchLastSection(true);
-    box->addWidget(table_,1);
-    auto *path=label(box,ui::tr("Lokales Protokoll · maximal 2 × 1 MiB\n%1","Local log · up to 2 × 1 MiB\n%1").arg(Log::path()));
+    live->addWidget(table_,1);
+    auto *path=label(live,ui::tr("Lokales Protokoll · maximal 2 × 1 MiB","Local log · up to 2 × 1 MiB"));
+    path->setToolTip(Log::path());
     path->setTextInteractionFlags(Qt::TextSelectableByMouse);
     timer_=new QTimer(this);
     timer_->setInterval(refreshPeriod);
@@ -283,6 +321,7 @@ Page::Page(std::shared_ptr<netdiag::Feed> feed,QWidget *parent)
                 profile_->setCurrentIndex(profile_->findData(initial->profile));
             }
             game_->setText(initial->executable);
+            switch_->setChecked(initial->allowSwitch);
             probe_->setChecked(initial->probe);
             guard_->setChecked(initial->guard);
         }
@@ -293,6 +332,7 @@ Page::Page(std::shared_ptr<netdiag::Feed> feed,QWidget *parent)
     connect(game_,&QLineEdit::textChanged,this,[this]{edited();});
     connect(probe_,&QCheckBox::toggled,this,[this]{edited();});
     connect(guard_,&QCheckBox::toggled,this,[this]{edited();});
+    connect(switch_,&QCheckBox::toggled,this,[this]{edited();});
     refresh();
 }
 Page::~Page() {shutdown();}
@@ -340,7 +380,7 @@ void Page::loadProfiles() {
 }
 Options Page::selection() const {
     return {game_->text(),probe_->isChecked(),guard_->isChecked(),
-            static_cast<Mode>(mode_->currentData().toInt()),profile_->currentData().toUuid()};
+            static_cast<Mode>(mode_->currentData().toInt()),profile_->currentData().toUuid(),switch_->isChecked()};
 }
 void Page::edited() {
     if (!feed_ || worker_ || closing_ || stopping_) return;
@@ -371,7 +411,7 @@ void Page::begin(const Options &options) {
     timer_->start();
 }
 void Page::toggle() {
-    if (closing_ || stopping_ || busy_ || !feed_ || !button_->isEnabled()) return;
+    if (closing_ || reserved_ || stopping_ || busy_ || !feed_ || !button_->isEnabled()) return;
     QScopedValueRollback reserve(busy_,true);
     if (worker_) {
         stopping_=true;
@@ -392,7 +432,13 @@ void Page::toggle() {
                    "Whenever %1 starts, XMG Thermik may switch to the “%2” profile. Approval persists across app launches.").arg(draft.executable,label):
             ui::tr("XMG Thermik darf jetzt zum Profil „%1“ wechseln. Der Modus endet beim Ausschalten oder Beenden der App.",
                    "XMG Thermik may now switch to “%1”. The mode ends when disabled or when the app quits.").arg(label);
-        text+=ui::tr("\n\nEin Wechsel kann die Verbindung kurz unterbrechen. Die App gibt eigene Wechsel anschließend zurück und speichert Ereignisse lokal.",
+        if (!draft.allowSwitch) {
+            text=automatic?ui::tr("Beim Start von %1 das verbundene WLAN überwachen? Die Freigabe bleibt gespeichert.",
+                                  "Monitor the connected Wi-Fi when %1 starts? Approval persists.").arg(draft.executable):
+                           ui::tr("Das verbundene WLAN bis zum Ausschalten überwachen?","Monitor the connected Wi-Fi until disabled?");
+            text+=ui::tr("\n\nDie Verbindung bleibt bestehen. Ereignisse werden lokal gespeichert.",
+                         "\n\nThe connection is left in place. Events are stored locally.");
+        } else text+=ui::tr("\n\nEin Wechsel kann die Verbindung kurz unterbrechen. Die App gibt eigene Wechsel anschließend zurück und speichert Ereignisse lokal.",
                      "\n\nA switch can briefly disconnect you. The app restores only its own changes and logs events locally.");
         if (draft.probe) text+=ui::tr("\n\nDer Test sendet nur Pings an den jeweiligen lokalen Router.","\n\nThe test sends pings only to the current local router.");
         if (draft.guard) text+=ui::tr("\n\nDie optionale Regel betrifft WLAN-Suchanfragen deines lokalen Kontos auf allen Adaptern. Funkmessungen des Routers bleiben möglich.",
@@ -414,6 +460,44 @@ void Page::shutdown() {
     closing_=true;
     if (worker_) worker_->stop();
     flushDraft();
+}
+bool Page::reserveModes() {
+    if (!feed_ || closing_ || busy_ || stopping_ || reserved_) return false;
+    if (worker_) {
+        const auto state=worker_->status();
+        if (approved_.mode!=Mode::Automatic || state.phase!=Phase::Waiting || state.game) return false;
+        resume_=approved_;
+        stopping_=true;
+        worker_->stop();
+    }
+    reserved_=true;
+    refresh();
+    return true;
+}
+bool Page::readyForMode() {
+    if (!reserved_ || closing_) return false;
+    if (worker_ && worker_->status().finished) refresh();
+    return !worker_ && !stopping_ && !uncertain();
+}
+bool Page::runMode(const Options &options) {
+    if (options.mode!=Mode::Manual || !readyForMode()) return false;
+    begin(options);
+    refresh();
+    return true;
+}
+void Page::stopMode() {
+    if (reserved_ && worker_ && !stopping_) {
+        stopping_=true;
+        worker_->stop();
+    }
+}
+void Page::releaseModes() {
+    if (!reserved_ || !settled()) return;
+    refresh();
+    reserved_=false;
+    if (resume_ && !closing_ && !uncertain()) begin(*resume_);
+    resume_.reset();
+    refresh();
 }
 bool Page::settled() const { return !worker_ || worker_->status().finished; }
 bool Page::uncertain() const { return (worker_?worker_->status():last_).uncertain; }
@@ -453,22 +537,28 @@ void Page::refresh() {
         timer_->stop();
     }
     const auto draft=worker_?approved_:selection();
-    const bool edit=feed_ && !worker_ && !closing_ && !stopping_;
+    const bool edit=feed_ && !reserved_ && !worker_ && !closing_ && !stopping_;
     const bool automatic=draft.mode==Mode::Automatic;
     const bool standard=draft.mode==Mode::Standard;
-    const bool valid=apps::validExecutable(draft.executable);
+    const bool valid=!automatic || apps::validExecutable(draft.executable);
     const auto found=std::find_if(choices_.cbegin(),choices_.cend(),[&](const auto &item){
         return item.id==draft.profile;
     });
     const bool matched=found!=choices_.cend();
-    const bool known=(automatic && draft.profile.isNull()) || (matched && !listing_);
-    button_->setEnabled(feed_ && !closing_ && !stopping_ &&
+    const bool known=!draft.allowSwitch || (automatic && draft.profile.isNull()) || (matched && !listing_);
+    button_->setEnabled(feed_ && !reserved_ && !closing_ && !stopping_ &&
                         (running || (!standard && valid && known)));
     button_->setText(stopping_?ui::tr("Wird beendet …","Stopping …"):running?
         ui::tr("Ausschalten","Disable"):ui::tr("Einschalten …","Enable …"));
+    standalone_->setVisible(!reserved_);
+    probe_->setVisible(!reserved_);
+    guard_->setVisible(!reserved_);
     mode_->setEnabled(edit);
-    profile_->setEnabled(edit && !standard && !listing_);
-    reload_->setEnabled(edit && !standard && !listing_);
+    switch_->setEnabled(edit && !standard);
+    profile_->setVisible(!standard && draft.allowSwitch);
+    reload_->setVisible(!standard && draft.allowSwitch);
+    profile_->setEnabled(edit && !standard && draft.allowSwitch && !listing_);
+    reload_->setEnabled(edit && !standard && draft.allowSwitch && !listing_);
     game_->setVisible(automatic);
     gameLabel_->setVisible(automatic);
     game_->setEnabled(edit && automatic);
@@ -480,7 +570,20 @@ void Page::refresh() {
     phase_->setText(!feed_?ui::tr("Nur in der lokalen Hauptsitzung verfügbar","Only available in the local main session"):
         !running?ui::tr("Aus · Einstellungen werden lokal gespeichert","Off · settings saved locally"):
         outdated?ui::tr("Keine aktuelle Bestätigung","Awaiting a fresh observation"):phaseName(snapshot,automatic));
-    if (!listing_ && listed_) {
+    if (reserved_) {
+        button_->setText(ui::tr("Über Modi gesteuert","Managed by modes"));
+        QStringList actions{ui::tr("Über die Übersicht verwaltet","Managed from the overview")};
+        if (running) {
+            actions << (draft.allowSwitch ? ui::tr("Profilwechsel erlaubt","Profile switching enabled"):
+                                           ui::tr("WLAN beibehalten","Keep Wi-Fi"));
+            if (draft.probe) actions << ui::tr("Router-Messung","Router measurement");
+            if (draft.guard) actions << ui::tr("Scanregel","Scan policy");
+        }
+        profileState_->setText(actions.join("   ·   "));
+    } else if (!draft.allowSwitch) {
+        profileState_->setText(ui::tr("Aktuelles WLAN beibehalten · keine erneute Anmeldung am Zugangspunkt.",
+                                     "Keep the current Wi-Fi connection without reconnecting."));
+    } else if (!listing_ && listed_) {
         profileState_->setText(live?ui::tr("Ausgewähltes Profil bestätigt.","Selected profile confirmed."):
             choices_.isEmpty()?ui::tr("Kein passendes Profil. In NetworkManager ein WLAN-Profil an den aktuellen Zugangspunkt binden.",
                                      "No matching profile. Pin a saved Wi-Fi profile to the current access point in NetworkManager."):
@@ -504,15 +607,13 @@ void Page::refresh() {
     notice_->setVisible(!warnings.isEmpty());
     const auto &m=snapshot.metrics;
     const bool fresh=live && freshRouter(snapshot,now);
-    latency_->setText(ui::tr("Router · %1","Router · %1").arg(fresh?QString::number(m.latencyMs,'f',1)+" ms":ui::tr("k. A.","n/a")));
+    latency_->setText(fresh?QString::number(m.latencyMs,'f',1)+" ms":ui::tr("k. A.","n/a"));
     const auto unavailable=ui::tr("k. A.","n/a");
     const bool scanned=live && (m.scanKnown || m.scans>0);
     const bool measured=live && m.lastReplyMs>=0;
-    counts_->setText(ui::tr("Scanenden %1    ·    Spitzen über %2 ms    %3    ·    Davon nahe einem Scanende (±1 s)    %4",
-                           "Scan completions %1    ·    Spikes over %2 ms    %3    ·    Near a scan completion (±1 s)    %4")
-        .arg(scanned?QString::number(m.scans):unavailable).arg(limits::spikeMs)
-        .arg(measured?QString::number(m.spikes):unavailable)
-        .arg(scanned && measured?QString::number(m.nearby):unavailable));
+    counts_->setText(scanned?QString::number(m.scans):unavailable);
+    spikes_->setText(measured?QString::number(m.spikes):unavailable);
+    nearby_->setText(scanned && measured?QString::number(m.nearby):unavailable);
     if (last_.events!=snapshot.events) {
         // Reuse the visible tail of the bounded journal. An unseen batch
         // or a new worker may replace the whole history.

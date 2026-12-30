@@ -18,6 +18,35 @@ Die Auswahl folgt den Prozessidentitäten auch beim Sortieren. Ändert sich die 
 
 Die CPU-Werte beziehen sich auf alle online verfügbaren logischen CPUs. Gemeinsam belegte Speicherseiten können bei der RSS-Summe mehrfach zählen. Download und Upload umfassen eindeutig zugeordnete TCP-Verbindungen über zwei aufeinanderfolgende Messungen. Fehlen verlässliche Werte, bleibt auch die jeweilige Summe offen.
 
+## Gamer Modus
+
+**Übersicht** bietet drei Kacheln für **Ausgeglichen**, **Performance** und **Gamer**. Alle Einstellungen gelten für das lokale Benutzerkonto. **Einrichten** öffnet die Auswahl für Energie, Lüfter, Netzwerk und Anwendungen. **Speichern** ändert das Profil. Mit **Aktivieren** prüfst du die vorgesehenen Aktionen und gibst sie frei. **Modus beenden** gibt temporäre Anforderungen zurück.
+
+Für eine automatische Auswahl zuerst die Anwendungen in den Kacheln markieren. Die Suche findet eigene laufende Programme. Für ein gerade geschlossenes Spiel den genauen Dateinamen eintragen und **Hinzufügen** wählen. Eine Anwendung kann jeweils einen Modus auslösen. Wenn du sie einer anderen Kachel zuweist, wechselt die Zuordnung beim Speichern.
+
+**Ohne Treffer** legt den Standard fest. Voreingestellt ist Ausgeglichen. Bei mehreren Treffern hat Gamer Vorrang vor Performance und anschließend Ausgeglichen. Die App prüft die Prozessliste alle drei Sekunden. Für die Rückkehr zum Standard wartet sie einen zweiten Durchlauf ab. Steam und `PathOfExileSteam.exe` sind Beispiele im Gamer-Modus. Soll nur das Spiel zählen, entferne das Häkchen bei Steam.
+
+**Automatik einschalten** zeigt alle drei Profile zur Bestätigung. Sie kann ab dem nächsten Programmstart auch im Infobereich aktiv werden. Zum Bearbeiten zuerst die Automatik ausschalten. Bei ausbleibender Bestätigung einer Übernahme den Status in der Übersicht prüfen. Die lokale Profildatei ist `~/.config/KeyTempControl/modes.json`. Bisherige Anwendungsprofile bleiben erhalten und sind über **Bisherige Profile** erreichbar, sofern vorhanden.
+
+### Kühlung
+
+1. **Gamer Modus → Kühlung → Programm** öffnet die Vorschau. Die Drehzahlverläufe stehen darüber. Wähle eine Vorlage oder ein gespeichertes Kühlprofil und dann Lüfter 1 oder 2.
+2. Ziehe die markierten Punkte senkrecht. Mindestwerte und Nachbarpunkte begrenzen die Bewegung. Bei 85 °C bleiben beide Lüfter auf 100 %. **Rückgängig** nimmt einen ganzen Ziehvorgang zurück.
+3. Gib einen Namen ein und wähle **Kühlprofil speichern**. Das Profil steht jetzt in den drei Kacheln zur Auswahl. **Als Basis übernehmen** bleibt die getrennte Auswahl für Konsole und Anmeldefreigabe.
+4. Erst **Steuerung starten …** mit Bestätigung oder ein ausdrücklich freigegebener Modus mit Kühlprofil übernimmt die Lüfter. **Mainboard** fordert die Rückgabe an. Auf die Rückmeldung der Steuerung achten.
+
+### Energie
+
+Unter **Energie → XMG-Energieprofile** speicherst du einen Namen, das Fedora-Profil, die AMD-Zuordnung und bei Bedarf den NVIDIA-PowerMizer-Modus. Zum Ändern ein vorhandenes Profil als Vorlage auswählen. **Profile bearbeiten …** und **Profilprüfung …** öffnen die Fedora-Werkzeuge. **In Diagnose ansehen** zeigt aktuelle AMD- und NVIDIA-Signale unter **Diagnose → System**. Fehlende Messwerte bleiben als unbekannt gekennzeichnet.
+
+- Fedora steuert die AMD-Einstellungen über die örtliche TuneD-Zuordnung. Du kannst dieser Zuordnung folgen oder das konkrete Profilpaar für Netz und Akku festlegen. Vor dem Start prüft die App eine feste Zuordnung. Die Systemdateien bleiben unverändert.
+- Leistung und Energiesparen unterstützen temporäre Anforderungen. Für den Modus mit dem Profil Ausgeglichen muss das Fedora-Grundprofil bereits Ausgeglichen sein. Eine manuelle Auswahl im Fedora-Widget bleibt nach dem Beenden bestehen.
+- Bei NVIDIA bleibt die Voreinstellung **Unverändert**. Eine Umstellung setzt einen erreichbaren Treiber mit NV-CONTROL voraus. Die App prüft vor der Rückgabe, ob der zuvor gesetzte Wert noch aktiv ist.
+
+### Netzwerk
+
+**Aktuelles WLAN beibehalten** überwacht die bestehende Verbindung. Ein- und Ausschalten senden dabei keinen Profilwechsel an NetworkManager. Das gilt auch für bisherige Freigaben aus 0.25.0. Nur die ausdrückliche Auswahl eines anderen gespeicherten Profils erlaubt einen Wechsel, der die Verbindung unterbrechen kann. Die Router-Messung und die optionale Scanregel sind getrennte Einstellungen. Der Netzwerk-Reiter zeigt Latenz, WLAN-Scans, Spitzen und Ereignisse.
+
 ## Update
 
 ![Updatebereich mit App-Prüfung und Link zur Fedora-Verwaltung](Update.png)

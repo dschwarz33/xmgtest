@@ -9,10 +9,9 @@
 #include <memory>
 
 class QCheckBox;
-class QGridLayout;
+class QComboBox;
 class QLabel;
 class QPushButton;
-class QSpinBox;
 
 namespace ktc {
 class CurvePlot;
@@ -26,10 +25,12 @@ public:
     [[nodiscard]] curve::Curve config() const { return draft; }
     void sample(const QJsonObject &reading);
     void syncLogin();
+    void openEditor();
     QWidget *loginOptions() const {return loginGroup;}
     [[nodiscard]] bool startApplication(const curve::Curve &config,quint64 token);
     void stopApplication(quint64 token);
     void curveConfirmed(quint64 owner,quint64 rule,quint64 restored);
+    [[nodiscard]] bool applicationConfirmed() const {return application && application->confirmed && !application->releasing;}
     [[nodiscard]] quint64 currentOwner() const {return active && !pending ? nextToken : 0;}
     [[nodiscard]] bool transitioning() const {return pending || confirming || awaitingRelease || (mayControl && !active) ||
                                                     (application && application->releasing);}
@@ -112,10 +113,9 @@ private:
     QLabel *status,*limits,*live,*first,*second,*editMessage;
     QWidget *editor;
     CurvePlot *plot;
-    QGridLayout *cells;
-    static constexpr auto maxAnchors=curve::quietTemperatures.size();
-    std::array<QLabel *,maxAnchors> labels{};
-    using Row=std::array<QSpinBox *,maxAnchors>;
-    std::array<Row,2> fields{};
+    QWidget *chart;
+    QComboBox *profiles;
+    QPushButton *preview;
+    bool expanded=false;
 };
 }

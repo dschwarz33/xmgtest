@@ -93,21 +93,23 @@ Control::Control(QWidget *parent, const QString &cliPath)
     bar->addWidget(profiles,1);
     bar->addWidget(setProfile=new QPushButton(ui::tr("Profil übernehmen","Apply profile")));
     cpu->addWidget(profileNote=text(ui::tr("Das Profil gilt systemweit und bleibt nach dem Beenden aktiv.","This system-wide setting stays active after you quit."),"notice"));
+    auto *editors=line(cpu);
+    auto *edit=new QPushButton(ui::tr("Profile bearbeiten …","Edit profiles …"));
+    auto *inspect=new QPushButton(ui::tr("Profilprüfung …","Profile check …"));
+    editors->addWidget(edit);
+    editors->addWidget(inspect);
+    connect(edit,&QPushButton::clicked,this,[this]{if (editFedora) editFedora();});
+    connect(inspect,&QPushButton::clicked,this,[this]{if (inspectFedora) inspectFedora();});
     auto *hw=box(panel,ui::tr("Lüfter im Notebook","Internal fans"));
     auto *tachometers=line(hw);
     tachometers->addWidget(primary=new Tachometer(1,this));
     tachometers->addWidget(secondary=new Tachometer(2,this));
     hw->addWidget(driverInfo=text(ui::tr("Prüfe XMG-Lesetreiber …","Checking XMG driver …"),"plain"));
     hw->addWidget(fanInfo=text(ui::tr("Prüfe Kernel-Schnittstellen","Checking kernel interfaces"),"fanOwner"));
-    hw->addWidget(text(ui::tr("Die Umschaltung zwischen Mainboard und Programm findest du unter „Lüfterkurven“. Das Firmwareprofil kann auch die Rechenleistung ändern.","Switch between firmware and application control under Fan curves. The firmware profile may also affect performance.")));
     auto *hwbar=line(hw);
     hwbar->addWidget(setFan=new ActionButton(ui::tr("Kühlprofil nicht verfügbar","Cooling profile unavailable")));
-    auto *detect=new QPushButton(ui::tr("Sensoren neu prüfen","Rescan sensors"));
-    connect(detect,&QPushButton::clicked,this,&Control::refreshRequested);
-    hwbar->addWidget(detect);
     hwbar->addStretch();
     panel->addWidget(localNote=text(ui::tr("Änderungen erfolgen erst nach einem Klick auf den jeweiligen Schalter.","Select an action to make a change."),"notice"));
-    panel->addStretch();
     connect(profiles,&QComboBox::currentIndexChanged,this,&Control::enable);
     connect(setProfile,&QPushButton::clicked,this,[this] {
         if (!setProfile->isEnabled() || !fedora.fresh()) { enable(); return; }

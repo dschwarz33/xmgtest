@@ -8,7 +8,8 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QFrame>
-#include <QGridLayout>
+#include <QComboBox>
+#include "modes.hpp"
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -17,8 +18,6 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QSpinBox>
-#include <QStyleOptionSpinBox>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <functional>
@@ -34,28 +33,6 @@ const QColor accent("#ffb573"),grid("#2b434f");
 constexpr auto ownerStyle=
     "QPushButton:checked {background:#58e0c0;color:#10252c;border-color:#58e0c0;}"
     "QPushButton:disabled:checked {background:#365059;color:#e7f0f4;}";
-// The styled Fusion buttons can lack arrow icons. Paint the increment and
-// decrement symbols in the hit areas supplied by the active Qt style.
-class DutyBox final : public QSpinBox {
-    void paintEvent(QPaintEvent *event) override {
-        QSpinBox::paintEvent(event);
-        QStyleOptionSpinBox options;
-        initStyleOption(&options);
-        QPainter p(this);
-        for (auto part:{QStyle::SC_SpinBoxUp,QStyle::SC_SpinBoxDown}) {
-            const auto area=style()->subControlRect(QStyle::CC_SpinBox,&options,part,this);
-            if (area.isEmpty()) continue;
-            const bool up=part==QStyle::SC_SpinBoxUp;
-            const bool enabled=isEnabled() && (up ? value()<maximum() : value()>minimum());
-            p.fillRect(area.adjusted(1,1,-1,-1),QColor("#24414e"));
-            p.setPen(QPen(enabled?QColor("#d4eeee"):QColor("#667d85"),1.4));
-            const auto centre=area.center();
-            constexpr int half=3;
-            p.drawLine(centre-QPoint(half,0),centre+QPoint(half,0));
-            if (up) p.drawLine(centre-QPoint(0,half),centre+QPoint(0,half));
-        }
-    }
-};
 QLabel *label(const QString &content,const char *role="sub") {
     auto *result=new QLabel(content);
     result->setTextFormat(Qt::PlainText);
@@ -178,7 +155,6 @@ private:
         const auto index=drag->index;
         const auto initial=pointsOf(drag->before)[index];
         const auto delta=(drag->startY-pointerY)*dutySpan()/(bottom()-pad);
-        // The spin box enforces its neighbours and handles the draft update.
         movePoint(index,qRound(std::clamp(initial+delta,double(lowDuty()),double(curve::maxDuty))));
     }
     void mouseMoveEvent(QMouseEvent *event) override {
@@ -292,16 +268,20 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
     top->addWidget(label(ui::tr("Lüftersteuerung","Fan control"),"heading"));
     top->addStretch();
     mainboard=new QPushButton(ui::tr("Mainboard","Firmware"));
-    program=new QPushButton(ui::tr("Programm","Application"));
+    preview=new QPushButton(ui::tr("Programm","Application"));
+    preview->setObjectName("curvePreview");
+    preview->setToolTip(ui::tr("Kurve bearbeiten, ohne die Lüfter zu übernehmen.","Edit the curve without starting fan control."));
+    program=new QPushButton(ui::tr("Steuerung starten …","Start control …"));
     mainboard->setObjectName("boardMode");
     program->setObjectName("programMode");
-    for (auto *button:{mainboard,program}) {
+    for (auto *button:{mainboard,preview}) {
         button->setCheckable(true);
         button->setStyleSheet(ownerStyle);
         button->setMinimumWidth(130);
         top->addWidget(button);
     }
     mode->addLayout(top);
+    connect(preview,&QPushButton::clicked,this,&CurvePage::openEditor);
     mode->addWidget(status=label({},"notice"));
     status->setWordWrap(true);
     mode->addWidget(limits=label({}));
@@ -318,6 +298,8 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
     connect(login,&QCheckBox::pressed,this,&CurvePage::cancelLogin);
     connect(login,&QCheckBox::clicked,this,&CurvePage::changeLogin);
     auto *body=panel(page,1);
+    chart=body->parentWidget();
+    chart->hide();
     auto *title=new QHBoxLayout;
     title->addWidget(label(ui::tr("Basis nach Temperatur","Temperature curve"),"heading"));
     title->addStretch();
@@ -360,15 +342,8 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
         edit(next,enabled ? ui::tr("Entwurf   ·   Das Programm berücksichtigt auch die Leistung in Watt.","Draft   ·   Power readings are taken into account.")
                           : ui::tr("Entwurf   ·   Das Programm folgt der Temperaturkurve.","Draft   ·   Following the temperature curve."));
     });
-    cells=new QGridLayout;
-    cells->setHorizontalSpacing(10);
-    cells->setVerticalSpacing(5);
-    layout->addLayout(cells);
-    cells->addWidget(label(ui::tr("Temperatur","Temperature")),0,0);
-    for (size_t i=0;i<maxAnchors;++i) {
-        labels[i]=label({},"plain");
-        cells->addWidget(labels[i],0,int(i)+1,Qt::AlignCenter);
-    }
+    auto *channelsRow=new QHBoxLayout;
+    layout->addLayout(channelsRow);
     auto *group=new QButtonGroup(editor);
     for (int row:{firstChannel,secondChannel}) {
         const auto name=QString(ui::tr("Lüfter %1","Fan %1")).arg(row+1);
@@ -381,30 +356,20 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
             "QPushButton:enabled:checked {background:%1;color:#10252c;border-color:%1;}")
             .arg((row==firstChannel ? primary : secondary).name()));
         group->addButton(channel,row);
-        cells->addWidget(channel,row+1,0);
-        for (size_t i=0;i<maxAnchors;++i) {
-            auto *field=new DutyBox;
-            fields[row][i]=field;
-            field->setObjectName(QString("fan%1point%2").arg(row+1).arg(i));
-            field->setSuffix(" %");
-            field->setAlignment(Qt::AlignCenter);
-            field->setKeyboardTracking(false);
-            connect(field->findChild<QLineEdit *>(),&QLineEdit::textEdited,this,&CurvePage::cancelLogin);
-            field->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
-            cells->addWidget(field,row+1,int(i)+1);
-            connect(field,&QSpinBox::valueChanged,this,[this,row,i](int value) {
-                if (locked() || i+1>=curve::anchors(draft).size()) return;
-                if (row!=selected) selectFan(row);
-                auto next=draft;
-                (row==firstChannel ? next.fan1 : next.fan2)[i]=value;
-                edit(next,QString(ui::tr("Entwurf   ·   Lüfter %1 bei %2 °C auf %3 % gesetzt.","Draft   ·   Fan %1 set to %3 % at %2 °C.")).arg(row+1).arg(curve::anchors(draft)[i]).arg(value));
-            });
-        }
+        channelsRow->addWidget(channel);
     }
-
     plot->beginEdit=[this]{emit cancelLogin();};
     plot->movePoint=[this](size_t index,int value) {
-        if (!locked()) fields[selected][index]->setValue(value);
+        const auto temps=curve::anchors(draft);
+        if (locked() || index+1>=temps.size()) return;
+        auto next=draft;
+        auto &points=selected==firstChannel ? next.fan1 : next.fan2;
+        const int minimum=curve::minimumAt(draft,index);
+        const int low=index ? std::max(points[index-1],minimum) : minimum;
+        points[index]=std::clamp(value,low,points[index+1]);
+        if (next!=draft)
+            edit(next,QString(ui::tr("Lüfter %1 bei %2 °C auf %3 % gesetzt.","Fan %1 set to %3 % at %2 °C."))
+                 .arg(selected+1).arg(temps[index]).arg(points[index]));
     };
     connect(group,&QButtonGroup::idClicked,this,&CurvePage::selectFan);
 
@@ -424,13 +389,68 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
     actions->addWidget(quiet);
     actions->addWidget(gaming);
     actions->addWidget(early);
-    actions->addWidget(copy=new QPushButton);
+    channelsRow->addWidget(copy=new QPushButton);
     copy->setObjectName("copyCurve");
-    actions->addWidget(undo=new QPushButton(ui::tr("Rückgängig","Undo")));
+    channelsRow->addWidget(undo=new QPushButton(ui::tr("Rückgängig","Undo")));
     undo->setObjectName("undoCurve");
     actions->addStretch();
     actions->addWidget(restoreDraft);
     actions->addWidget(save);
+    channelsRow->addStretch();
+    channelsRow->addWidget(program);
+    auto *presets=new QHBoxLayout;
+    profiles=new QComboBox;
+    profiles->setObjectName("coolingProfiles");
+    profiles->setAccessibleName(ui::tr("Kühlprofil","Cooling profile"));
+    profiles->addItem(ui::tr("Neues Profil","New profile"));
+    if (const auto config=modes::load()) profiles->addItems(config->curves.keys());
+    auto *name=new QLineEdit;
+    name->setObjectName("coolingName");
+    name->setMaxLength(apps::maxTitle);
+    name->setPlaceholderText(ui::tr("Profilname","Profile name"));
+    auto *store=new QPushButton(ui::tr("Kühlprofil speichern","Save cooling profile"));
+    store->setObjectName("saveCooling");
+    presets->addWidget(profiles,1);
+    presets->addWidget(name,2);
+    presets->addWidget(store);
+    layout->addLayout(presets);
+    connect(profiles,&QComboBox::activated,this,[this,name](int index){
+        if (locked()) return;
+        if (!index) {name->clear();return;}
+        const auto config=modes::load();
+        const auto key=profiles->currentText();
+        if (!config || !config->curves.contains(key)) return;
+        name->setText(key);
+        edit(config->curves.value(key),ui::tr("Kühlprofil im Entwurf geöffnet.","Cooling profile opened as a draft."));
+    });
+    connect(store,&QPushButton::clicked,this,[this,name]{
+        const auto before=modes::load();
+        if (locked() || !before) return;
+        if (before->automatic) {
+            editMessage->setText(ui::tr("Zuerst die Modusautomatik ausschalten.","Turn off automatic switching first."));
+            return;
+        }
+        const auto key=name->text().trimmed();
+        if (!modes::validName(key)) {
+            editMessage->setText(ui::tr("Bitte einen Profilnamen eingeben.","Enter a profile name."));
+            return;
+        }
+        const auto snapshot=draft;
+        if (before->curves.contains(key) && before->curves.value(key)!=snapshot &&
+            QMessageBox::question(this,ui::tr("Kühlprofil","Cooling profile"),
+                ui::tr("Vorhandenes Kühlprofil ersetzen?","Replace existing cooling profile?"),
+                QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes) return;
+        if (locked() || snapshot!=draft || key!=name->text().trimmed()) return;
+        auto next=*before;
+        next.curves[key]=snapshot;
+        if (!modes::save(*before,next)) {
+            editMessage->setText(ui::tr("Profil konnte nicht gespeichert werden.","Could not save profile."));
+            return;
+        }
+        if (!before->curves.contains(key)) profiles->addItem(key);
+        profiles->setCurrentIndex(profiles->findText(key,Qt::MatchExactly|Qt::MatchCaseSensitive));
+        editMessage->setText(ui::tr("Gespeichert. In der Modusübersicht auswählbar.","Saved. Choose it on the mode overview."));
+    });
     connect(copy,&QPushButton::clicked,this,[this] {
         auto next=draft;
         if (selected==firstChannel) next.fan2=next.fan1;
@@ -467,8 +487,10 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
     for (auto *item:{mainboard,program,quiet,gaming,early,copy,undo,restoreDraft,save})
         connect(item,&QPushButton::pressed,this,&CurvePage::cancelLogin);
     connect(mainboard,&QPushButton::clicked,this,[this]{
+        expanded=false;
         emit manualHandback();
         request(false);
+        refresh();
     });
     connect(program,&QPushButton::clicked,this,[this]{request(true);});
     expiry.setSingleShot(true);
@@ -656,21 +678,11 @@ void CurvePage::updateAnchors() {
     const auto description=quiet ? ui::tr("Leise   ·   Mindestens %1 %   ·   Ab %2 °C immer %3 %","Quiet   ·   Minimum %1 %   ·   Always %3 % from %2 °C")
                                  : ui::tr("Programmsteuerung   ·   Mindestens %1 %   ·   Ab %2 °C immer %3 %","Application control   ·   Minimum %1 %   ·   Always %3 % from %2 °C");
     limits->setText(QString(description).arg(curve::minimumAt(draft,0)).arg(temps.back()).arg(curve::maxDuty));
-    cells->setHorizontalSpacing(quiet?6:10);
-    for (size_t i=0;i<maxAnchors;++i) {
-        const bool visible=i<temps.size();
-        cells->setColumnStretch(int(i)+1,visible?1:0);
-        labels[i]->setVisible(visible);
-        if (visible) labels[i]->setText(QString("%1 °C").arg(temps[i]));
-        for (int row:{firstChannel,secondChannel}) {
-            auto *field=fields[row][i];
-            field->setVisible(visible);
-            field->setEnabled(i+1<temps.size());
-            if (!visible) continue;
-            field->setAccessibleName(QString(ui::tr("Lüfter %1 bei %2 °C","Fan %1 at %2 °C")).arg(row+1).arg(temps[i]));
-            field->setStyleSheet(quiet ? "QSpinBox {padding:8px 3px;}" : "");
-        }
-    }
+}
+
+void CurvePage::openEditor() {
+    expanded=true;
+    refresh();
 }
 void CurvePage::edit(const curve::Curve &next,const QString &message,bool record) {
     if (locked() || !curve::valid(next)) return;
@@ -701,21 +713,6 @@ void CurvePage::edit(const curve::Curve &next,const QString &message,bool record
     if (!history.empty() && history.back()==draft) history.pop_back();
     undo->setEnabled(!history.empty());
     copy->setEnabled(draft.fan1!=draft.fan2);
-    const auto anchorCount=curve::anchors(draft).size();
-    for (int row:{firstChannel,secondChannel}) {
-        const auto &points=row==firstChannel ? draft.fan1 : draft.fan2;
-        for (size_t i=0;i<anchorCount;++i) {
-            auto *field=fields[row][i];
-            const QSignalBlocker block(field);
-            const int minimum=curve::minimumAt(draft,i);
-            const int low=i ? std::max(points[i-1],minimum) : minimum;
-            const int high=i+1==anchorCount ? curve::maxDuty : points[i+1];
-            field->setRange(low,high);
-            field->setValue(points[i]);
-            field->setToolTip(i+1==anchorCount ? ui::tr("Bei hoher Temperatur immer volle Leistung.","Always full speed at high temperatures.")
-                             : QString(ui::tr("Einstellbar von %1 bis %2 %. Die Kurve darf nicht abfallen.","Range %1 to %2 %. The curve must not decrease.")).arg(low).arg(high));
-        }
-    }
     editMessage->setText(message);
     refresh();
 }
@@ -838,8 +835,8 @@ void CurvePage::refresh() {
     const auto hotter=target ? std::optional(std::max(cpu.toDouble(),gpu.toDouble())) : std::nullopt;
     // Check the same sensor constraints as a first controller sample. The
     // backend independently checks chronology against its own monotonic clock.
-    curve::Controller preview;
-    const bool ready=fresh && preview.update(effective,reading,reading.value("elapsed_ms").toInteger(-1)).has_value();
+    curve::Controller controller;
+    const bool ready=fresh && controller.update(effective,reading,reading.value("elapsed_ms").toInteger(-1)).has_value();
     live->setText(hotter ? QString(ui::tr("Aktuell   %1 °C","Current   %1 °C")).arg(*hotter,0,'f',1).replace('.',ui::english.load() ? '.' : ',') : ui::tr("Temperatur fehlt","Temperature unavailable"));
     if (effective.predictive) {
         const auto watts=[&](const char *key) {
@@ -859,9 +856,14 @@ void CurvePage::refresh() {
     editMessage->setVisible(!application);
     limits->setVisible(!application);
 
-    mainboard->setChecked(firmware);
+    chart->setVisible(expanded || locked() || application.has_value());
+    preview->setChecked(expanded || active || pendingStart);
+    preview->setEnabled(!locked());
+    mainboard->setChecked(firmware && !expanded);
+    program->setCheckable(active);
     program->setChecked(active);
-    mainboard->setEnabled(!confirming && !awaitingRelease && (!pending || pendingStart) && (mayControl || firmware));
+    program->setText(active?ui::tr("Programm aktiv","Application active"):ui::tr("Steuerung starten …","Start control …"));
+    mainboard->setEnabled(!confirming && !awaitingRelease && (!pending || pendingStart) && (mayControl || firmware || expanded));
     mainboard->setToolTip(pendingStart ? ui::tr("Angeforderte Übernahme zurückziehen","Withdraw pending takeover") : QString{});
     program->setEnabled(!locked() && available && ready && supported());
     program->setToolTip(supported() ? QString{} : quietDriverHint());
@@ -879,7 +881,7 @@ void CurvePage::refresh() {
         text=prefix+"   ·   "+text;
     }
     if (!active && available && !ready) {
-        const QString reason=fresh ? preview.error() : QString(ui::tr("Warte auf aktuelle Sensorwerte.","Waiting for current readings."));
+        const QString reason=fresh ? controller.error() : QString(ui::tr("Warte auf aktuelle Sensorwerte.","Waiting for current readings."));
         if (!text.contains(reason)) {
             if (!text.isEmpty()) text+=' ';
             text+=reason;

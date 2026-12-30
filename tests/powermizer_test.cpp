@@ -159,5 +159,24 @@ int main(int argc,char **argv) {
     widget->findChildren<QPushButton *>().first()->click();
     until([&]{return actions()=="R";});
     destroy();
-    assert(actions()=="R");
+    assert(actions()=="R" && hold.remove());
+
+    // A mode must revert only a verified assignment that it still owns.
+    const auto helper=app.applicationFilePath();
+    auto phase=std::make_shared<std::atomic<Phase>>(Phase::Checking);
+    begin+=actions().size();
+    auto state=ktc::powermizer::apply(performance,phase,helper);
+    assert(state.changed() && state.previous==automatic && state.error.isEmpty());
+    assert(actions()=="RRWR");
+    assert(restore(state,helper).isEmpty() && actions()=="RRWRRWR");
+    phase->store(Phase::Checking);
+    state=ktc::powermizer::apply(performance,phase,helper);
+    assert(state.changed());
+    QFile external(dir.filePath("mode"));
+    assert(external.open(QIODevice::WriteOnly) && external.write("0")==1);
+    external.close();
+    begin+=actions().size();
+    assert(!restore(state,helper).isEmpty() && actions()=="R");
+    phase->store(Phase::Closing);
+    assert(!ktc::powermizer::apply(performance,phase,helper).changed() && actions()=="R");
 }

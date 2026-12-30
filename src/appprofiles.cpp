@@ -69,6 +69,7 @@ QDBusMessage request(const QString &owner,const QString &method) {
 }
 }
 
+QString profileDirectory(bool create) {return directory(create);}
 QString key(QString name) {
     if (name.endsWith(".exe",Qt::CaseInsensitive)) name=name.toLower();
     return name=="pathofexile_x64steam.exe" ? poe : name;
@@ -180,7 +181,7 @@ QString identify(QString exe,QByteArray args,QString cwd) {
 bool Scan::current(qint64 nowMs) const {
     return complete && startedMs>=0 && nowMs>=startedMs && nowMs-startedMs<scanPeriod.count();
 }
-Scan scan(QSet<QString> wanted) {
+static Scan collect(QSet<QString> wanted,bool enumerate) {
     Scan result;
     result.startedMs=sample_clock::bootMs();
     auto *dir=::opendir("/proc");
@@ -189,7 +190,7 @@ Scan scan(QSet<QString> wanted) {
     const int proc=::dirfd(dir);
     if (proc<0) return result;
     int count=0;
-    while (!wanted.isEmpty()) {
+    while (enumerate || !wanted.isEmpty()) {
         errno=0;
         const auto *entry=::readdir(dir);
         if (!entry) {result.complete=errno==0;return result;}
@@ -217,11 +218,13 @@ Scan scan(QSet<QString> wanted) {
             args.resize(n);
         }
         const auto id=identify(exe,args,(wine || key(leaf)==poe)?linkAt(pid,"cwd"):QString{});
-        if (wanted.remove(id)) result.found.insert(id);
+        if (enumerate ? validExecutable(id) : wanted.remove(id)) result.found.insert(id);
     }
     result.complete=true;
     return result;
 }
+Scan scan(QSet<QString> wanted) {return collect(std::move(wanted),false);}
+Scan running() {return collect({},true);}
 int choose(const Rules &rules,const QSet<QString> &found,const QSet<QString> &suppressed) {
     for (int i=0;i<rules.size();++i) {
         const auto &rule=rules[i];

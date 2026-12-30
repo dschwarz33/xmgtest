@@ -1,0 +1,143 @@
+#include "modes.hpp"
+#include "language.hpp"
+#include "tunedconfig.hpp"
+#include <QFile>
+#include <QLockFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
+#include <QScopeGuard>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <algorithm>
+
+namespace ktc::modes {
+namespace {
+QString path(bool create) {
+    const auto root=apps::profileDirectory(create);
+    return root.isEmpty()?QString{}:root+"/modes.json";
+}
+QByteArray encode(const Config &c) {
+    QJsonObject powers,curves;
+    QJsonArray modes;
+    for (auto i=c.powers.cbegin();i!=c.powers.cend();++i)
+        powers[i.key()]=QJsonObject{{"fedora",i->fedora},{"ac",i->amdAc},{"battery",i->amdBattery},{"nvidia",i->nvidia}};
+    for (auto i=c.curves.cbegin();i!=c.curves.cend();++i) curves[i.key()]=curve::toJson(i.value());
+    for (const auto &m:c.modes)
+        modes.append(QJsonObject{{"energy",m.power},{"cooling",m.fan},{"programs",QJsonArray::fromStringList(m.programs)},
+            {"network",m.network},{"switch",m.switchWifi},{"wifi",m.wifi.toString(QUuid::WithoutBraces)},
+            {"probe",m.probe},{"guard",m.guard}});
+    return QJsonDocument(QJsonObject{{"schema",schema},{"powers",powers},{"curves",curves},{"modes",modes},
+        {"fallback",c.fallback},{"automatic",c.automatic}}).toJson(QJsonDocument::Compact);
+}
+}
+QString name(int kind) {
+    if (kind==Balanced) return ui::tr("Ausgeglichen","Balanced");
+    if (kind==Performance) return "Performance";
+    return "Gamer";
+}
+Config defaults() {
+    Config c;
+    c.powers={{"Ausgeglichen",{"balanced",{},{} }},{"Performance",{"performance",{},{} }},
+              {"Energiesparen",{"power-saver",{},{} }}};
+    c.curves={{"Gaming",curve::gaming()},{"Leise",curve::quiet()},{"Früh kühlen",curve::early()}};
+    c.modes[Balanced].power="Ausgeglichen";
+    c.modes[Performance].power="Performance";
+    auto &gamer=c.modes[Gamer];
+    gamer.power="Performance";
+    gamer.programs={"steam","PathOfExileSteam.exe"};
+    gamer.network=true;
+    return c;
+}
+bool validName(const QString &s) {
+    return !s.isEmpty() && s.size()<=apps::maxTitle && s.trimmed()==s &&
+        std::all_of(s.begin(),s.end(),[](QChar ch){return ch.isPrint();});
+}
+QSet<QString> wanted(const Config &c) {
+    QSet<QString> result;
+    for (const auto &m:c.modes) for (const auto &p:m.programs) result.insert(apps::key(p));
+    return result;
+}
+int choose(const Config &c,const QSet<QString> &found) {
+    for (int i=Gamer;i>=Balanced;--i)
+        for (const auto &p:c.modes[i].programs) if (found.contains(apps::key(p))) return i;
+    return c.fallback;
+}
+bool valid(const Config &c) {
+    if (c.fallback<0 || c.fallback>=Count || c.powers.size()>apps::maxRules ||
+        c.curves.size()>apps::maxRules || (c.automatic && wanted(c).isEmpty())) return false;
+    for (auto i=c.powers.cbegin();i!=c.powers.cend();++i) {
+        if (!validName(i.key()) || (i->fedora!="balanced" && i->fedora!="performance" && i->fedora!="power-saver") ||
+            i->nvidia< -1 || i->nvidia>2) return false;
+        if ((!i->amdAc.isEmpty() || !i->amdBattery.isEmpty()) &&
+            (!tuned::identifier(i->amdAc) || !tuned::identifier(i->amdBattery))) return false;
+    }
+    for (auto i=c.curves.cbegin();i!=c.curves.cend();++i)
+        if (!validName(i.key()) || !curve::valid(i.value())) return false;
+    QSet<QString> assigned;
+    for (const auto &m:c.modes) {
+        if (!c.powers.contains(m.power) || (!m.fan.isEmpty() && !c.curves.contains(m.fan)) ||
+            m.programs.size()>maxPrograms || (m.switchWifi && !m.network) || m.switchWifi==m.wifi.isNull()) return false;
+        for (const auto &p:m.programs) {
+            if (!apps::validExecutable(p) || assigned.contains(apps::key(p))) return false;
+            assigned.insert(apps::key(p));
+        }
+    }
+    return true;
+}
+std::optional<Config> load() {
+    const auto file=path(false);
+    if (file.isEmpty()) return {};
+    const int fd=::open(QFile::encodeName(file).constData(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if (fd<0) {
+        if (errno==ENOENT) return defaults();
+        return {};
+    }
+    const auto close=qScopeGuard([fd]{::close(fd);});
+    struct stat state{};
+    QFile f;
+    if (::fstat(fd,&state) || !S_ISREG(state.st_mode) || state.st_uid!=::geteuid() ||
+        state.st_nlink!=1 || (state.st_mode&(S_IRWXG|S_IRWXO)) || state.st_size>maxBytes ||
+        !f.open(fd,QIODevice::ReadOnly)) return {};
+    const auto bytes=f.read(maxBytes+1);
+    if (bytes.size()>maxBytes || bytes.size()!=state.st_size || f.error()!=QFileDevice::NoError) return {};
+    const auto json=QJsonDocument::fromJson(bytes).object();
+    const auto modes=json["modes"].toArray();
+    if (modes.size()!=Count || json["schema"]!=schema) return {};
+    Config c;
+    c.fallback=json["fallback"].toInt(-1);
+    c.automatic=json["automatic"].toBool();
+    const auto powers=json["powers"].toObject(),curves=json["curves"].toObject();
+    for (auto i=powers.begin();i!=powers.end();++i) {
+        const auto p=i.value().toObject();
+        c.powers[i.key()]={p["fedora"].toString(),p["ac"].toString(),p["battery"].toString(),p["nvidia"].toInt(-1)};
+    }
+    for (auto i=curves.begin();i!=curves.end();++i) {
+        const auto parsed=curve::fromJson(i.value().toObject());
+        if (!parsed) return {};
+        c.curves[i.key()]=*parsed;
+    }
+    for (int i=0;i<Count;++i) {
+        const auto m=modes.at(i).toObject();
+        c.modes[i]={m["energy"].toString(),m["cooling"].toString(),m["programs"].toVariant().toStringList(),
+                    m["network"].toBool(),m["switch"].toBool(),m["probe"].toBool(),m["guard"].toBool(),
+                    QUuid(m["wifi"].toString())};
+    }
+    // Require an exact schema including booleans. Missing or coerced fields
+    // must not turn a broken file into permission to operate hardware.
+    if (!valid(c) || QJsonDocument::fromJson(encode(c)).object()!=json) return {};
+    return c;
+}
+bool save(const Config &before,const Config &next) {
+    const auto file=path(true);
+    if (file.isEmpty() || !valid(next)) return false;
+    QLockFile lock(file+".lock");
+    if (!lock.tryLock(0) || load()!=before) return false;
+    const auto data=encode(next);
+    QSaveFile out(file);
+    return data.size()<=maxBytes && out.open(QIODevice::WriteOnly) &&
+        out.setPermissions(QFile::ReadOwner|QFile::WriteOwner) && out.write(data)==data.size() &&
+        out.commit() && load()==next;
+}
+}

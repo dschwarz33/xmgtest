@@ -33,6 +33,12 @@ public:
     [[nodiscard]] QString activeName() const {return state_==State::Active?selected_.title:QString{};}
     [[nodiscard]] bool hasAutomaticRule() const;
     [[nodiscard]] bool automationReady() const;
+    bool manageModes(bool reserve);
+    [[nodiscard]] bool readyForMode() const;
+    [[nodiscard]] bool legacyRules() const {return !rules_.isEmpty();}
+    [[nodiscard]] QString feedback() const;
+    bool startMode(const QString &name,const QString &power,const std::optional<curve::Curve> &cooling);
+    void stopMode();
     void shutdown();
 private:
     // Only the GUI thread owns transitions. Withdrawing an already committed
@@ -55,7 +61,7 @@ private:
     quint64 epoch_=0,token_=0;
     int misses_=0;
     std::optional<bool> plugged_;
-    bool automatic_=false,cooling_=false,scanning_=false,blocked_=true;
+    bool managed_=false,automatic_=false,cooling_=false,scanning_=false,blocked_=true;
     QWidget *form_,*points_;
     QComboBox *names_,*ac_,*battery_,*layout_;
     QLineEdit *title_,*executable_;

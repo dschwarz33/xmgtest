@@ -36,6 +36,8 @@ struct Rule {
 };
 using Rules=QList<Rule>;
 [[nodiscard]] QString validate(const Rules &rules);
+// Shared private directory for user profile rules and mode approvals.
+[[nodiscard]] QString profileDirectory(bool create);
 [[nodiscard]] std::optional<Rules> load(QString &error);
 [[nodiscard]] QString save(const Rules &previous,const Rules &rules);
 // Normalized, exact basenames. Linux remains case-sensitive. Both Steam
@@ -50,6 +52,7 @@ struct Scan {
     [[nodiscard]] bool current(qint64 nowMs) const;
 };
 [[nodiscard]] Scan scan(QSet<QString> wanted);
+[[nodiscard]] Scan running();
 [[nodiscard]] int choose(const Rules &rules,const QSet<QString> &found,const QSet<QString> &suppressed);
 
 // The transition to Committed is the cancellation boundary. No GUI object

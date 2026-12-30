@@ -5,7 +5,7 @@
 
 class QLabel;
 class QProgressBar;
-class QTabWidget;
+class QDialog;
 namespace ktc {
 class PowerMizer;
 class EnergyView;
@@ -26,19 +26,29 @@ public:
     [[nodiscard]] QString activeName() const {return editor_->activeName();}
     [[nodiscard]] bool automationReady() const {return editor_->automationReady();}
     void showProfiles();
+    void showTuned();
+    void showDetails();
+    std::function<void()> openDiagnostics;
+    QWidget *diagnostics() const {return diagnostics_;}
+    EnergyEditor *rules() const {return editor_;}
+    bool reserveModes(bool reserve);
     void benchmarkActive(bool active);
     void benchmarkSample(const QJsonObject &row);
     void shutdown();
     bool changing() const;
 private:
     QWidget *profile_;
-    QTabWidget *tabs_;
+    void showEvent(QShowEvent *) override;
+    void updatePresets();
+    QWidget *diagnostics_;
+    QDialog *tunedDialog_,*detailsDialog_,*oldDialog_;
+    bool managed_=false;
     PowerMizer *mizer_;
     TunedEditor *tuned_;
     EnergyEditor *editor_;
     EnergyView *details_;
-    QLabel *cpu_, *gpu_, *sum_, *source_, *battery_, *powerd_, *cpuMode_, *amdState_,
+    QLabel *cpu_, *gpu_, *cpuClock_, *summary_, *message_, *diagnostic_, *snapshot_,  *source_, *battery_, *powerd_, *cpuMode_, *amdState_,
            *gpuLimit_, *gpuClock_, *gpuTemp_, *gpuInstant_, *gpuThermal_, *gpuPower_, *gpuBrake_;
-    QProgressBar *split_, *batteryGauge_, *gpuGauge_, *powerGauge_;
+    QProgressBar *cpuGauge_, *batteryGauge_, *gpuGauge_, *powerGauge_;
 };
 }

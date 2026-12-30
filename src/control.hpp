@@ -32,6 +32,7 @@ public:
     QString profileOwner() const {return fedora.fresh()?provider:QString{};}
     QWidget *oasisPage() const;
     [[nodiscard]] QJsonObject oasisState() const;
+    std::function<void()> editFedora,inspectFedora;
     QWidget *profilePage() const {return profileWidget;}
 signals:
     void refreshRequested();

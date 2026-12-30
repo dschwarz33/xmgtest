@@ -286,7 +286,7 @@ int main(int argc,char **argv) {
         shell.add(Group::Dashboard,"dashboard","Home",view->dashboard());
         shell.add(Group::Dashboard,"processes","Prozesse",view->processes());
         shell.add(Group::Dashboard,"update","Update",view->updates());
-        shell.add(Group::Gamer,"gamermode","Übersicht",view->gamer());
+        shell.add(Group::Gamer,"gamermode","Übersicht",new QWidget);
         shell.add(Group::Gamer,"gaming","Netzwerk",new QWidget);
         shell.add(Group::Diagnostics,"diagnostics","Live",new QWidget);
         shell.add(Group::Diagnostics,"system","System",new QWidget);

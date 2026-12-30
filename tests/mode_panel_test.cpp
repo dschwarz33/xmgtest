@@ -1,0 +1,162 @@
+#include "control.hpp"
+#include "curvepage.hpp"
+#include "energypage.hpp"
+#include "gaming_page.hpp"
+#include "mode_panel.hpp"
+#include "mode_edit.hpp"
+#include "telemetry.hpp"
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QElapsedTimer>
+#include <QJsonArray>
+#include <QLineEdit>
+#include <QLabel>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QTemporaryDir>
+#include <QThread>
+#include <cassert>
+#include <source_location>
+
+// No NetworkManager, gateway, power-profile or fan requests in these tests.
+namespace ktc::netdiag {
+struct Feed::State {};
+Feed::Feed()=default;
+Feed::~Feed()=default;
+quint64 Feed::startGateway(const QString &) {std::abort();}
+GatewayBatch Feed::takeGateway(quint64) {std::abort();}
+void Feed::stopGateway(quint64) {std::abort();}
+}
+namespace ktc::gaming {
+struct Network::State {};
+Network::Network(QUuid) {}
+Network::~Network()=default;
+QList<ProfileChoice> Network::choices() {
+    return {{{},"Gaming-WLAN",false,QUuid("51111111-2222-4333-8444-555555555555")}};
+}
+Wifi Network::read() {std::abort();}
+QString Network::activate(const Wifi &,bool,const QString &,std::stop_token) {std::abort();}
+}
+namespace {
+void waitFor(auto condition,std::source_location where=std::source_location::current()) {
+    QElapsedTimer clock;
+    clock.start();
+    while (!condition()) {
+        if (clock.elapsed()>=5000) qFatal("Timed out at line %u",where.line());
+        QCoreApplication::processEvents();
+        QThread::msleep(5);
+    }
+}
+void answer(QPushButton *button,QMessageBox::StandardButton response) {
+    bool asked=false;
+    QTimer::singleShot(0,button,[&]{
+        auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        assert(box && box->defaultButton()==box->button(QMessageBox::Cancel));
+        button->click();
+        assert(QApplication::activeModalWidget()==box);
+        asked=true;
+        box->button(response)->click();
+    });
+    button->click();
+    assert(asked);
+}
+QPushButton *save(QWidget *widget) {
+    return widget->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+}
+}
+int main(int argc,char **argv) {
+    using namespace ktc;
+    QTemporaryDir root;
+    assert(root.isValid());
+    for (const auto *key:{"HOME","XDG_CONFIG_HOME","XDG_STATE_HOME","XDG_RUNTIME_DIR"})
+        assert(qputenv(key,root.path().toUtf8()));
+    QApplication app(argc,argv);
+    Control control(nullptr,root.filePath("unused"));
+    EnergyPage energy(control.profilePage());
+    CurvePage cooling;
+    energy.bindRules(&control,[](const curve::Curve &,quint64)->bool{std::abort();},[](quint64){std::abort();});
+    gaming::Page network(std::make_shared<netdiag::Feed>());
+    bool routed=false;
+    energy.openDiagnostics=[&]{routed=true;};
+    energy.push({{"gpu_power_cap",true},{"quality",QJsonObject{{"gpu_power_cap",QJsonObject{{"state","valid"}}}}}});
+    energy.findChild<QPushButton *>("openPowerDiagnostics")->click();
+    energy.push({});
+    assert(routed && energy.diagnostics()->findChild<QLabel *>("notice")->text().contains("NVIDIA Leistungsgrenze"));
+    ModePanel panel(&energy,&cooling,&network,true);
+    panel.show();
+    panel.start();
+    assert(!panel.reserved() && !panel.automatic());
+    bool saved=false;
+    modes::editPower(&panel,[&]{saved=true;});
+    auto *power=QApplication::activeModalWidget();
+    assert(power);
+    waitFor([&]{return save(power)->isEnabled();});
+    power->findChild<QLineEdit *>("energyName")->setText("Work");
+    save(power)->click();
+    assert(saved && modes::load()->powers.value("Work").fedora=="balanced");
+    panel.hide();
+    panel.show();
+    panel.findChild<QPushButton *>("editMode2")->click();
+    auto *dialog=QApplication::activeModalWidget();
+    assert(dialog);
+    dialog->findChild<QComboBox *>("modePower")->setCurrentText("Work");
+    auto *wifi=dialog->findChild<QComboBox *>("modeWifi");
+    waitFor([&]{return wifi->count()==2;});
+    assert(wifi->currentIndex()==0 && wifi->itemText(1)=="Gaming-WLAN" && !wifi->itemData(1).toUuid().isNull());
+    wifi->setCurrentIndex(1);
+    dialog->findChild<QCheckBox *>("modeNetwork")->setChecked(false);
+    auto *apps=dialog->findChild<QListWidget *>("modePrograms");
+    waitFor([&]{return !apps->findItems("mode_panel_test",Qt::MatchExactly).empty();});
+    for (int i=0;i<apps->count();++i) {
+        auto *item=apps->item(i);
+        item->setCheckState(item->text()=="mode_panel_test"?Qt::Checked:Qt::Unchecked);
+    }
+    save(dialog)->click();
+    auto config=modes::load();
+    assert(config && config->modes[modes::Gamer].power=="Work");
+    assert(config->modes[modes::Gamer].programs==QStringList{"mode_panel_test"});
+    assert(!config->modes[modes::Gamer].network && config->modes[modes::Gamer].wifi.isNull());
+    auto *standard=panel.findChild<QPushButton *>("selectMode0");
+    auto *automatic=panel.findChild<QPushButton *>("modeAutomatic");
+    answer(standard,QMessageBox::Cancel);
+    assert(!panel.reserved() && !energy.ruleActive());
+    const auto observe=[&] {
+        const auto now=ktc::monotonicUs();
+        const QJsonObject meta{{"unit","text"},{"source","PowerProfiles"},{"state","valid"},{"mono_us",now},{"age_ms",0}};
+        energy.observe({{"schema",telemetrySchema},{"profile","balanced"},{"mono_us",now},
+            {"energy",QJsonObject{{"owner",":1.27"},{"active","balanced"},{"mono_us",now},{"holds",QJsonArray{}}}},
+            {"quality",QJsonObject{{"profile",meta}}}},false);
+    };
+    QTimer timer;
+    QObject::connect(&timer,&QTimer::timeout,&panel,observe);
+    timer.start(100);
+    waitFor([&]{return !control.busy();});
+    observe();
+    answer(standard,QMessageBox::Yes);
+    assert(panel.reserved());
+    assert(energy.rules()->readyForMode());
+    waitFor([&]{return panel.activeName()==modes::name(modes::Balanced);});
+    assert(energy.ruleActive() && !automatic->isEnabled());
+    standard->click();
+    waitFor([&]{return !panel.reserved();});
+    assert(!energy.ruleActive());
+    answer(automatic,QMessageBox::Yes);
+    waitFor([&]{return panel.activeName()=="Gamer";});
+    assert(panel.automatic() && modes::load()->automatic && !standard->isEnabled());
+    automatic->click();
+    waitFor([&]{return !panel.reserved();});
+    assert(!energy.ruleActive() && !modes::load()->automatic);
+    // Cancel an automatic session with the first scan still in flight.
+    answer(automatic,QMessageBox::Yes);
+    automatic->click();
+    waitFor([&]{return !panel.reserved();});
+    assert(!energy.ruleActive() && !modes::load()->automatic);
+    panel.shutdown();
+    assert(panel.finish(true));
+    energy.shutdown();
+    network.shutdown();
+    control.shutdown();
+}

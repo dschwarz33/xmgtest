@@ -2,7 +2,7 @@
 
 Control Center für das XMG NEO 16 A25 unter Fedora und KDE. Die Qt-Oberfläche und die Konsole `ktc` teilen sich denselben C++20-Kern.
 
-[Dashboard und Prozesse](docs/DASHBOARD.md) · [Konsole](docs/KONSOLE.md) · [Versionsverlauf](CHANGELOG.md) · [Entwicklung](CONTRIBUTING.md)
+[Dashboard und Prozesse](docs/DASHBOARD.md) · [Gamer Modus](docs/DASHBOARD.md#gamer-modus) · [Konsole](docs/KONSOLE.md) · [Versionsverlauf](CHANGELOG.md) · [Entwicklung](CONTRIBUTING.md)
 
 ![XMG Thermik mit simulierten Beispieldaten](docs/ControlCenter.png)
 
@@ -11,7 +11,7 @@ Control Center für das XMG NEO 16 A25 unter Fedora und KDE. Die Qt-Oberfläche 
 | Bereich | Möglichkeiten |
 | --- | --- |
 | Dashboard | CPU, GPU, RAM, Netzwerk, Laufwerke, USB-Aktionen und gruppierte Prozesse |
-| Gamer Modus | Anwendungsprofile, Kühlung, Energie und WLAN |
+| Gamer Modus | Ausgeglichen, Performance und Gamer mit eigenen Regeln für Anwendungen, Kühlung, Energie und WLAN |
 | Diagnose | Sensorverläufe, Aufnahmen, Vorfälle und Netzwerkdiagnose |
 | Benchmark | Messläufe planen und Ergebnisse vergleichen |
 | OASIS | Eigene externe Kühlung verbinden und überwachen |
@@ -24,7 +24,7 @@ Die Abbildungen zeigen simulierte Messwerte. Welche Sensoren und Steuerfunktione
 Benötigt werden Linux, Git, ein C++20-Compiler, CMake ab 3.22, Ninja, pkg-config, Qt ab 6.4 mit Widgets, Core, Concurrent, Network, D-Bus und SVG sowie Python 3. Für die vollständigen Tests werden zusätzlich D-Bus, die Python-Bindungen für D-Bus und GObject sowie Node.js verwendet. XCB Present und NVML sind optional. Für USB-Aktionen sind UDisks2 und ein aktuelles `lsblk` erforderlich.
 
 ```sh
-git clone --branch release/v0.25.0 --single-branch https://github.com/dschwarz33/xmgtest.git
+git clone --branch release/v0.26.0 --single-branch https://github.com/dschwarz33/xmgtest.git
 cd xmgtest
 umask 077
 cmake --preset release

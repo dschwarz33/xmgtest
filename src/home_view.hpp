@@ -23,6 +23,7 @@ struct ApplicationStatus {
     QString name;
     bool busy=false;
     bool ready=false;
+    bool managed=false;
 };
 class View final:public QObject {
     Q_OBJECT
@@ -31,8 +32,6 @@ public:
     QWidget *dashboard();
     QWidget *processes();
     QWidget *updates();
-    QWidget *gamer();
-    std::function<void()> manageProfiles;
     void visible(bool enabled);
     [[nodiscard]] bool usbBusy() const {return changingUsb_;}
     [[nodiscard]] bool actionBusy() const {return changingUsb_ || stopping_ || (update_ && update_->busy());}
@@ -60,7 +59,7 @@ private:
     center::Banner *banner_=nullptr;
     std::array<Metric*,4> metrics_{};
     QLabel *taskStatus_=nullptr,*count_=nullptr,*drives_=nullptr,*usb_=nullptr;
-    QLabel *gamerState_=nullptr,*power_=nullptr,*fans_=nullptr,*wifi_=nullptr,*automation_=nullptr;
+
     QVBoxLayout *storage_=nullptr,*removable_=nullptr;
     QLabel *usbNotice_=nullptr;
     QString usbSubject_;

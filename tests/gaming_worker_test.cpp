@@ -28,7 +28,7 @@ const QString owner=":1.55";
 constexpr quint64 ticket=72;
 constexpr auto limit=12s;
 constexpr double spikeMs=65.0;
-const Options options{executable,true,true};
+const Options options{executable,true,true,Mode::Automatic,{},true};
 enum class Link { Home, Gaming, Manual, Lost, Returned };
 enum class Pause { None, BeforeRequest, AfterDispatch };
 
@@ -267,6 +267,14 @@ void gameExit() {
     assert(!s.uncertain && fake.switches==1 && fake.restores==1 && fake.link==Link::Returned);
     assert(fake.releases==1 && fake.probeStops==1);
 }
+void monitorExistingLink() {
+    Fixture fake;
+    Worker worker({executable,false,false,Mode::Manual},std::make_shared<Feed>());
+    waitFor([&]{return worker.status().phase==Phase::Active;});
+    assert(!worker.status().owned);
+    const auto stopped=finish(worker);
+    assert(!stopped.uncertain && fake.reads>0 && !fake.switches && !fake.restores && fake.link==Link::Home);
+}
 }
 
 int main(int argc,char **argv) {
@@ -282,6 +290,7 @@ int main(int argc,char **argv) {
     changedConnection(Link::Lost);
     changedConnection(Link::Manual);
     manualSession();
+    monitorExistingLink();
     gameExit();
 
     QFile file(Log::path());

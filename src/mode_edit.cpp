@@ -1,0 +1,300 @@
+#include "mode_edit.hpp"
+#include "gaming_worker.hpp"
+#include "language.hpp"
+#include "tunedconfig.hpp"
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QFutureWatcher>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QVBoxLayout>
+#include <QtConcurrentRun>
+
+namespace ktc::modes {
+using ui::tr;
+namespace {
+struct Form {
+    QDialog *dialog;
+    QVBoxLayout *column;
+    QFormLayout *rows;
+    QLabel *notice;
+    QPushButton *save;
+    Form(QWidget *parent,const QString &title):dialog(new QDialog(parent)),column(new QVBoxLayout(dialog)),
+            rows(new QFormLayout),notice(new QLabel) {
+        dialog->setWindowTitle(title);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setMinimumWidth(490);
+        column->setContentsMargins(23,20,23,20);
+        column->setSpacing(13);
+        rows->setSpacing(11);
+        rows->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        auto *heading=new QLabel(title);
+        heading->setObjectName("heading");
+        column->addWidget(heading);
+        column->addLayout(rows);
+        notice->setTextFormat(Qt::PlainText);
+        notice->setWordWrap(true);
+        notice->setObjectName("notice");
+        column->addWidget(notice);
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
+        column->addWidget(buttons);
+        save=buttons->button(QDialogButtonBox::Save);
+        save->setText(tr("Speichern","Save"));
+        save->setAutoDefault(false);
+        buttons->button(QDialogButtonBox::Cancel)->setText(tr("Abbrechen","Cancel"));
+        QObject::connect(buttons,&QDialogButtonBox::rejected,dialog,&QDialog::reject);
+    }
+    void commit(const Config &before,const Config &next,const std::function<void()> &changed) const {
+        if (before.automatic || !modes::save(before,next)) {
+            notice->setText(tr("Speichern fehlgeschlagen. Automatik ausschalten und Auswahl erneut prüfen.",
+                               "Could not save. Disable automatic switching and review the selection."));
+            return;
+        }
+        save->setEnabled(false);
+        dialog->accept();
+        changed();
+    }
+};
+QComboBox *selection(const QString &id) {
+    auto *box=new QComboBox;
+    box->setObjectName(id);
+    box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    box->setMinimumContentsLength(18);
+    return box;
+}
+}
+QString gpuLabel(int value) {
+    switch (value) {
+    case 0:return tr("Adaptiv","Adaptive");
+    case 1:return tr("Maximale Leistung","Maximum performance");
+    case 2:return tr("Automatisch","Automatic");
+    default:return tr("Unverändert","Unchanged");
+    }
+}
+QString networkLabel(const Mode &mode) {
+    if (!mode.network) return tr("Aus","Off");
+    return mode.switchWifi ? tr("Profilwechsel","Switch profile") : tr("Aktuelles WLAN","Current Wi-Fi");
+}
+void editPower(QWidget *parent,std::function<void()> changed) {
+    const auto loaded=load();
+    if (!loaded || loaded->automatic) {
+        QMessageBox::information(parent,tr("Energieprofile","Power profiles"),loaded ?
+            tr("Zum Bearbeiten zuerst die Modusautomatik ausschalten.","Disable automatic switching before editing.") :
+            tr("Die Profildatei ist nicht lesbar.","The profile file is unreadable."));
+        return;
+    }
+    const auto before=*loaded;
+    const Form f(parent,tr("XMG-Energieprofil","XMG power profile"));
+    auto *list=selection("energyPresets");
+    list->addItem(tr("Neues Profil","New profile"));
+    list->addItems(before.powers.keys());
+    auto *nameEdit=new QLineEdit;
+    nameEdit->setObjectName("energyName");
+    nameEdit->setMaxLength(apps::maxTitle);
+    auto *fedora=selection("modeFedora");
+    fedora->addItem(tr("Ausgeglichen","Balanced"),"balanced");
+    fedora->addItem(tr("Leistung","Performance"),"performance");
+    fedora->addItem(tr("Energiesparen","Power saver"),"power-saver");
+    auto *gpu=selection("modeGpu");
+    for (int i=-1;i<=2;++i) gpu->addItem(gpuLabel(i),i);
+    auto *amd=selection("modeAmd");
+    amd->addItem(tr("Fedora folgen","Follow Fedora"),QString{});
+    f.rows->addRow(tr("Vorlage","Template"),list);
+    f.rows->addRow(tr("Name","Name"),nameEdit);
+    f.rows->addRow("Fedora",fedora);
+    f.rows->addRow("AMD · TuneD",amd);
+    f.rows->addRow("NVIDIA · PowerMizer",gpu);
+    f.notice->setText(tr("AMD folgt dem Fedora-Profil. Eine feste Zuordnung prüft das TuneD-Profil für Netz und Akku vor jedem Start.",
+                         "AMD follows Fedora. A pinned choice checks the AC and battery TuneD profiles before each start."));
+    auto *map=new QFutureWatcher<tuned::Snapshot>(f.dialog);
+    list->setEnabled(false);
+    f.save->setEnabled(false);
+    QObject::connect(map,&QFutureWatcherBase::finished,f.dialog,[=]{
+        const auto profiles=map->result();
+        for (auto it=profiles.ac.cbegin();it!=profiles.ac.cend();++it) {
+            const auto battery=profiles.battery.value(it.key());
+            if (!battery.isEmpty()) amd->addItem(it.value()+(it.value()!=battery?" / "+battery:QString{}),it.key());
+        }
+        list->setEnabled(true);
+        f.save->setEnabled(true);
+    });
+    QObject::connect(fedora,&QComboBox::activated,f.dialog,[=]{amd->setCurrentIndex(0);});
+    QObject::connect(amd,&QComboBox::activated,f.dialog,[=](int i){
+        if (i>0) fedora->setCurrentIndex(fedora->findData(amd->currentData()));
+    });
+    QObject::connect(list,&QComboBox::currentIndexChanged,f.dialog,[=](int index){
+        const auto key=list->currentText();
+        const auto p=before.powers.value(key);
+        nameEdit->setText(index?key:QString{});
+        fedora->setCurrentIndex(index?fedora->findData(p.fedora):0);
+        gpu->setCurrentIndex(index?gpu->findData(p.nvidia):0);
+        const auto profiles=map->result();
+        const bool pinned=index && !p.amdAc.isEmpty();
+        const bool stale=pinned && (profiles.ac.value(p.fedora)!=p.amdAc || profiles.battery.value(p.fedora)!=p.amdBattery);
+        amd->setCurrentIndex(stale?-1:pinned?amd->findData(p.fedora):0);
+        if (stale) f.notice->setText(tr("TuneD-Zuordnung geändert. Bitte AMD erneut auswählen.","TuneD mapping changed. Select AMD again."));
+    });
+    QObject::connect(f.save,&QPushButton::clicked,f.dialog,[=]{
+        const auto key=nameEdit->text().trimmed();
+        if (!validName(key) || amd->currentIndex()<0) {
+            f.notice->setText(tr("Bitte Profilnamen und AMD-Zuordnung prüfen.","Check the name and AMD mapping."));
+            return;
+        }
+        if (before.powers.contains(key) && (!list->currentIndex() || key!=list->currentText())) {
+            f.notice->setText(tr("Zum Ersetzen das vorhandene Profil als Vorlage auswählen.","Select the existing profile to replace it."));
+            return;
+        }
+        const auto profiles=map->result();
+        const auto pin=amd->currentData().toString();
+        auto next=before;
+        next.powers[key]={fedora->currentData().toString(),profiles.ac.value(pin),profiles.battery.value(pin),gpu->currentData().toInt()};
+        f.commit(before,next,changed);
+    });
+    map->setFuture(QtConcurrent::run([]{return tuned::inspect();}));
+    f.dialog->open();
+}
+
+void editMode(QWidget *parent,const Config &before,int index,std::function<void()> changed) {
+    const Form f(parent,name(index)+tr(" einrichten"," settings"));
+    const auto current=before.modes[index];
+    auto *power=selection("modePower");
+    power->addItems(before.powers.keys());
+    power->setCurrentText(current.power);
+    auto *cooling=selection("modeCooling");
+    cooling->addItem(tr("Steuerung beibehalten","Keep fan control"),QString{});
+    for (const auto &key:before.curves.keys()) cooling->addItem(key,key);
+    cooling->setCurrentIndex(cooling->findData(current.fan));
+    f.rows->addRow(tr("Energieprofil","Power profile"),power);
+    f.rows->addRow(tr("Kühlprofil","Cooling profile"),cooling);
+    auto *enabled=new QCheckBox(tr("Netzwerk-Gaming einschalten","Enable network gaming"));
+    enabled->setObjectName("modeNetwork");
+    auto *wifi=selection("modeWifi");
+    wifi->addItem(tr("Aktuelles WLAN beibehalten","Keep current Wi-Fi"));
+    auto *probe=new QCheckBox(tr("Router-Latenz messen","Measure router latency"));
+    auto *guard=new QCheckBox(tr("WLAN-Suchanfragen begrenzen","Limit Wi-Fi scans"));
+    enabled->setChecked(current.network);
+    probe->setChecked(current.probe);
+    guard->setChecked(current.guard);
+    f.rows->addRow(enabled);
+    f.rows->addRow(tr("WLAN-Profil","Wi-Fi profile"),wifi);
+    f.rows->addRow(probe);
+    f.rows->addRow(guard);
+    auto *profiles=new QFutureWatcher<QList<gaming::ProfileChoice>>(f.dialog);
+    const auto toggle=[=]{
+        const bool on=enabled->isChecked();
+        wifi->setEnabled(on && profiles->isFinished());
+        guard->setEnabled(on);
+        probe->setEnabled(on);
+        f.save->setEnabled(!on || !current.switchWifi || profiles->isFinished());
+    };
+    QObject::connect(enabled,&QCheckBox::toggled,f.dialog,toggle);
+    QObject::connect(profiles,&QFutureWatcherBase::finished,f.dialog,[=]{
+        for (const auto &p:profiles->result()) {
+            if (p.savedId.isNull()) continue;
+            wifi->addItem(p.name+(p.active?tr(" · verbunden"," · connected"):QString{}),p.savedId);
+        }
+        if (current.switchWifi) {
+            wifi->setCurrentIndex(wifi->findData(current.wifi));
+            if (wifi->currentIndex()<0)
+                f.notice->setText(tr("Gespeichertes WLAN fehlt. Bitte eine neue Auswahl treffen.","Saved Wi-Fi missing. Please select again."));
+        }
+        toggle();
+    });
+    profiles->setFuture(QtConcurrent::run([]{return gaming::Network::choices();}));
+    toggle();
+    auto *search=new QLineEdit;
+    search->setObjectName("modeSearch");
+    search->setPlaceholderText(tr("Suchen oder Dateinamen eintragen, z. B. steam","Search or type a filename such as steam"));
+    auto *add=new QPushButton(tr("Hinzufügen","Add"));
+    add->setAutoDefault(false);
+    auto *row=new QHBoxLayout;
+    row->addWidget(search);
+    row->addWidget(add);
+    auto *programs=new QListWidget;
+    programs->setObjectName("modePrograms");
+    programs->setMinimumHeight(135);
+    programs->setSelectionMode(QAbstractItemView::NoSelection);
+    f.rows->addRow(new QLabel(tr("Automatisch aktiv bei","Activate automatically for")));
+    f.rows->addRow(row);
+    f.rows->addRow(programs);
+    f.notice->setText(tr("Markiere Anwendungen für diesen Modus. Markierte Apps wechseln aus anderen Modi hierher.",
+                         "Check applications for this mode. Checked apps move here from their previous mode."));
+    const auto filter=[=]{
+        for (int i=0;i<programs->count();++i) {
+            auto *item=programs->item(i);
+            item->setHidden(!item->text().contains(search->text().trimmed(),Qt::CaseInsensitive));
+        }
+    };
+    const auto append=[=](const QString &exe,bool checked) {
+        const auto key=apps::key(exe);
+        for (int i=0;i<programs->count();++i) {
+            auto *item=programs->item(i);
+            if (item->data(Qt::UserRole).toString()!=key) continue;
+            if (checked) item->setCheckState(Qt::Checked);
+            return;
+        }
+        auto *item=new QListWidgetItem(exe,programs);
+        item->setData(Qt::UserRole,key);
+        item->setCheckState(checked?Qt::Checked:Qt::Unchecked);
+    };
+    for (const auto &exe:current.programs) append(exe,true);
+    append("steam",false);
+    append("PathOfExileSteam.exe",false);
+    auto *processes=new QFutureWatcher<apps::Scan>(f.dialog);
+    QObject::connect(processes,&QFutureWatcherBase::finished,f.dialog,[=]{
+        auto names=processes->result().found.values();
+        names.sort(Qt::CaseInsensitive);
+        for (const auto &exe:names) append(exe,false);
+        filter();
+    });
+    processes->setFuture(QtConcurrent::run(apps::running));
+    QObject::connect(search,&QLineEdit::textChanged,f.dialog,filter);
+    QObject::connect(add,&QPushButton::clicked,f.dialog,[=]{
+        const auto exe=search->text().trimmed();
+        if (!apps::validExecutable(exe)) {
+            f.notice->setText(tr("Nur den Dateinamen ohne Pfad eingeben.","Enter a filename without its path."));
+            return;
+        }
+        append(exe,true);
+        search->clear();
+    });
+    QObject::connect(search,&QLineEdit::returnPressed,add,&QPushButton::click);
+    QObject::connect(f.save,&QPushButton::clicked,f.dialog,[=]{
+        auto next=before;
+        auto &m=next.modes[index];
+        m.power=power->currentText();
+        m.fan=cooling->currentData().toString();
+        m.network=enabled->isChecked();
+        if (m.network && wifi->currentIndex()<0) return;
+        m.switchWifi=m.network && wifi->currentIndex()>0;
+        m.wifi=m.switchWifi ? wifi->currentData().toUuid() : QUuid{};
+        m.probe=probe->isChecked();
+        m.guard=guard->isChecked();
+        m.programs.clear();
+        for (int i=0;i<programs->count();++i) {
+            const auto item=programs->item(i);
+            if (item->checkState()==Qt::Checked) m.programs.append(item->text());
+        }
+        if (m.programs.size()>maxPrograms) {
+            f.notice->setText(tr("Zu viele Anwendungen für diesen Modus.","Too many applications for this mode."));
+            return;
+        }
+        // Move applications atomically, never leave two competing rules.
+        for (int other=0;other<Count;++other) {
+            if (other==index) continue;
+            for (const auto &exe:m.programs) {
+                auto &entries=next.modes[other].programs;
+                entries.removeIf([&](const QString &v){return apps::key(v)==apps::key(exe);});
+            }
+        }
+        f.commit(before,next,changed);
+    });
+    f.dialog->open();
+}
+}

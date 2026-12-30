@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(KeyTempControl VERSION 0.25.0 LANGUAGES CXX)
+project(KeyTempControl VERSION 0.26.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -19,7 +19,7 @@ add_library(ktc_core STATIC
   src/net_metrics.cpp src/net_passive.cpp src/net_passive_linux.cpp
   src/net_echo.cpp src/net_echo_linux.cpp src/net_data.cpp src/net_feed.cpp
   src/tunedconfig.cpp src/policy_probe.cpp src/energyprovider.cpp src/energyobserver.cpp src/energypolicy.cpp src/profilecompare.cpp src/profilemetrics.cpp
-  src/appprofiles.cpp src/session.cpp src/session.hpp src/autostart.cpp src/capture.cpp src/stutter.cpp src/logincheck.cpp src/hud.cpp
+  src/modes.cpp src/appprofiles.cpp src/session.cpp src/session.hpp src/autostart.cpp src/capture.cpp src/stutter.cpp src/logincheck.cpp src/hud.cpp
   src/telemetry.cpp src/quality.cpp src/readchannel.cpp src/boardprobe.cpp src/resources.cpp src/frames.cpp src/runner.cpp src/stepanalysis.cpp src/gpuwork.cpp src/limits.cpp src/journal.cpp src/benchmark.cpp src/reference.cpp src/thermalcurve.cpp
   src/sensors.cpp src/sensors_nvml.cpp src/fans.cpp src/driver.cpp src/curve.cpp src/powercurve.cpp src/fanclient.cpp src/oasis.cpp src/oasis_store.cpp
   src/profiles.cpp src/records.cpp src/present.cpp src/presentchannel.cpp)
@@ -46,12 +46,12 @@ set_target_properties(ktc-hud PROPERTIES AUTOMOC OFF)
 add_executable(ktc src/console.cpp src/main.cpp src/fanrun.cpp)
 target_link_libraries(ktc PRIVATE ktc_core)
 add_library(ktc_views STATIC src/net_view.cpp src/net_view.hpp src/net_history.cpp src/energyview.cpp src/profiledialog.cpp src/desktop.cpp src/tunededitor.cpp src/powermizer.cpp src/coolingpage.cpp src/logview.cpp src/diagnosticpanel.cpp src/diagnosis.cpp src/runview.cpp src/healthview.cpp src/compareview.cpp src/benchview.cpp src/timeline.cpp)
-target_sources(ktc_views PRIVATE src/gaming_page.cpp src/oasis_panel.cpp src/oasis_preferences.cpp src/oasis_feedback.cpp src/oasis_visual.cpp src/oasis_curve.cpp src/oasis_curve_editor.cpp src/oasis_curve_editor.hpp src/oasis_log.cpp src/oasis_log.hpp)
+target_sources(ktc_views PRIVATE src/mode_edit.cpp src/gaming_page.cpp src/oasis_panel.cpp src/oasis_preferences.cpp src/oasis_feedback.cpp src/oasis_visual.cpp src/oasis_curve.cpp src/oasis_curve_editor.cpp src/oasis_curve_editor.hpp src/oasis_log.cpp src/oasis_log.hpp)
 target_sources(ktc_views PRIVATE src/center_art.cpp src/center_shell.cpp src/center_shell.hpp
   src/home_view.cpp src/home_tasks.cpp src/app_update.cpp)
 qt_add_resources(ktc_views "update_worker" PREFIX "/" FILES tools/app_update.py)
 target_link_libraries(ktc_views PUBLIC ktc_core Qt6::Widgets Qt6::Concurrent)
-add_executable(KeyTempControl src/gui.cpp src/energyeditor.cpp src/energyeditor.hpp src/windowactivation.hpp src/energypage.cpp src/energypage.hpp src/curvepage.cpp src/curvepage.hpp src/monitor.cpp src/monitor.hpp src/control.cpp src/control.hpp src/tachometer.cpp)
+add_executable(KeyTempControl src/mode_panel.cpp src/gui.cpp src/energyeditor.cpp src/energyeditor.hpp src/windowactivation.hpp src/energypage.cpp src/energypage.hpp src/curvepage.cpp src/curvepage.hpp src/monitor.cpp src/monitor.hpp src/control.cpp src/control.hpp src/tachometer.cpp)
 set_target_properties(KeyTempControl PROPERTIES OUTPUT_NAME xmg-thermik)
 target_link_libraries(KeyTempControl PRIVATE ktc_views)
 # Private comparison files remain outside the source tree and the binary.
@@ -70,7 +70,7 @@ foreach(target ktc_core ktc_views ktc ktc-hud KeyTempControl)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wformat=2)
 endforeach()
 if(BUILD_TESTING)
-  foreach(name home_data home_stop gaming_worker gaming_session gaming_log gaming_nm console_metrics console_history console_timing self_monitor self_resources readchannel readchannel_clock telemetry_resume history_events net_feed net_passive net_echo net_metrics policy_probe energyobserver energypolicy profilecompare appprofiles present boardprobe recording capture logincheck stutter hud journal limits resources frames runner stepanalysis gpuwork combinedwork monitor_gate benchmark thermalcurve reference sensors fans driver oasis core curve powercurve policy lease)
+  foreach(name modes home_data home_stop gaming_worker gaming_session gaming_log gaming_nm console_metrics console_history console_timing self_monitor self_resources readchannel readchannel_clock telemetry_resume history_events net_feed net_passive net_echo net_metrics policy_probe energyobserver energypolicy profilecompare appprofiles present boardprobe recording capture logincheck stutter hud journal limits resources frames runner stepanalysis gpuwork combinedwork monitor_gate benchmark thermalcurve reference sensors fans driver oasis core curve powercurve policy lease)
     add_executable(${name}_test tests/${name}_test.cpp)
     target_link_libraries(${name}_test PRIVATE ktc_core)
     target_compile_options(${name}_test PRIVATE -UNDEBUG)
@@ -164,6 +164,11 @@ if(BUILD_TESTING)
   endif()
   set_tests_properties(runview PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 25)
   set(control_sources src/energyeditor.cpp src/control.cpp src/control.hpp src/tachometer.cpp)
+  add_executable(mode_panel_test tests/mode_panel_test.cpp src/mode_panel.cpp src/energypage.cpp src/curvepage.cpp ${control_sources})
+  target_link_libraries(mode_panel_test PRIVATE ktc_views)
+  target_compile_options(mode_panel_test PRIVATE -UNDEBUG)
+  add_test(NAME mode_panel COMMAND mode_panel_test)
+  set_tests_properties(mode_panel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 25)
   add_executable(energyeditor_test tests/energyeditor_test.cpp ${control_sources})
   target_link_libraries(energyeditor_test PRIVATE ktc_views)
   target_compile_options(energyeditor_test PRIVATE -UNDEBUG)

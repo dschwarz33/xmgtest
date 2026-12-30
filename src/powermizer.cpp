@@ -75,6 +75,24 @@ Result updateMode(const QString &program,const QString &runtime,int expected,int
     });
 }
 }
+Applied apply(int target,const std::shared_ptr<std::atomic<Phase>> &phase,const QString &program) {
+    if (!phase || !supported(target)) return {unknown,unknown,ui::tr("Ungültiger GPU-Modus.","Invalid GPU mode.")};
+    const auto runtime=QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    const auto start=updateMode(program,runtime,unknown,unknown,*phase);
+    if (!supported(start.mode)) return {unknown,unknown,start.note.isEmpty()?ui::tr("Abgebrochen.","Cancelled."):start.note};
+    if (start.mode==target) return {target,target,{}};
+    const auto result=updateMode(program,runtime,start.mode,target,*phase);
+    if (result.mode!=target || phase->load()!=Phase::Committed)
+        return {unknown,unknown,result.note.isEmpty()?ui::tr("GPU-Wechsel abgebrochen.","GPU change cancelled."):result.note};
+    return {start.mode,target,{}};
+}
+QString restore(const Applied &state,const QString &program) {
+    if (!state.changed()) return {};
+    std::atomic<Phase> phase=Phase::Checking;
+    const auto runtime=QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    const auto result=updateMode(program,runtime,state.selected,state.previous,phase);
+    return result.mode==state.previous ? QString{} : result.note;
+}
 }
 
 PowerMizer::PowerMizer(QWidget *parent,const QString &program):QWidget(parent),
@@ -96,9 +114,13 @@ PowerMizer::PowerMizer(QWidget *parent,const QString &program):QWidget(parent),
     modes_->setPlaceholderText(ui::tr("Nicht verfügbar","Unavailable"));
     modes_->setToolTip(ui::tr("Adaptiv folgt der Auslastung. Automatisch überlässt die Auswahl dem Treiber. Maximale Leistung kann den Verbrauch und die Temperatur erhöhen.","Adaptive tracks usage. Automatic lets the driver decide. Maximum performance can increase power and temperature."));
     line->addWidget(modes_,1);
-    line->addWidget(reload_=new QPushButton(ui::tr("Aktualisieren","Refresh")));
-    line->addWidget(apply_=new QPushButton(ui::tr("Übernehmen …","Apply …")));
+    modes_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    modes_->setMinimumContentsLength(12);
     layout->addLayout(line);
+    auto *buttons=new QHBoxLayout;
+    buttons->addWidget(reload_=new QPushButton(ui::tr("Aktualisieren","Refresh")));
+    buttons->addWidget(apply_=new QPushButton(ui::tr("Übernehmen …","Apply …")));
+    layout->addLayout(buttons);
     note_=new QLabel(ui::tr("NVIDIA-Modus noch nicht gelesen.","NVIDIA mode not yet read."));
     note_->setObjectName("sub");
     note_->setTextFormat(Qt::PlainText);

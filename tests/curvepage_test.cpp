@@ -14,6 +14,9 @@
 #include <QSemaphore>
 #include <QMouseEvent>
 #include <QSpinBox>
+#include <QComboBox>
+#include <QLineEdit>
+#include "modes.hpp"
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -232,7 +235,9 @@ void checkConsentOnSave(const QTemporaryDir &sandbox) {
         click(name);
         assert(power->isChecked() && page.config().predictive);
     }
-    page.findChild<QSpinBox *>("fan1point0")->stepUp();
+    page.openEditor();
+    assert(!page.grab().isNull());
+    drag(page.findChild<QWidget *>("curvePlot"),45,60,65);
     click("Auf Lüfter 2 kopieren");
     assert(power->isChecked() && page.config().predictive && page.config().fan1==page.config().fan2);
     // Undo the power switch, three presets, one point and the copy.
@@ -503,17 +508,17 @@ int main(int argc,char **argv) {
     assert(!login->isEnabled()); // The built-in fallback is not a saved curve.
     auto *board=page.findChild<QPushButton *>("boardMode");
     auto *program=page.findChild<QPushButton *>("programMode");
-    auto *first=page.findChild<QSpinBox *>("fan1point0");
-    auto *locked=page.findChild<QSpinBox *>("fan2point4");
+    assert(page.findChildren<QSpinBox *>().empty());
+    page.findChild<QPushButton *>("curvePreview")->click();
     auto *editor=page.findChild<QWidget *>("curveEditor");
     auto button=[&](const QString &name)->QPushButton * {
         for (auto *item:page.findChildren<QPushButton *>())
             if (item->text()==name) return item;
         qFatal("Fehlender Schalter %s",qPrintable(name));
     };
-    assert(board && program && first && locked && editor);
+    assert(board && program && editor);
     assert(!board->isChecked() && !program->isEnabled() && editor->isEnabled());
-    assert(!locked->isEnabled() && locked->value()==ktc::curve::maxDuty);
+    assert(page.config().fan2[4]==ktc::curve::maxDuty);
     assert(page.config()==ktc::curve::gaming());
     page.setBackend(true,false,{});
     assert(!program->isEnabled());
@@ -543,8 +548,7 @@ int main(int argc,char **argv) {
     auto *undo=page.findChild<QPushButton *>("undoCurve");
     auto *fan1=button("Lüfter 1");
     auto *fan2=button("Lüfter 2");
-    auto *second=page.findChild<QSpinBox *>("fan2point1");
-    assert(plot && second && undo && copy && fan1->isChecked());
+    assert(plot && undo && copy && fan1->isChecked());
     assert(!undo->isEnabled() && !copy->isEnabled());
     const auto preset=ktc::curve::gaming();
     // cancelLogin can synchronously revoke editing, clearing the hovered point.
@@ -563,33 +567,42 @@ int main(int argc,char **argv) {
     assert(page.config()==preset && !undo->isEnabled() && cancellations>0);
     drag(plot,60,70,77);
     assert(page.config().fan1==preset.fan1 && page.config().fan2[1]==77);
-    assert(second->value()==77 && fan2->isChecked() && !fan1->isChecked());
+    assert(page.config().fan2[1]==77 && fan2->isChecked() && !fan1->isChecked());
     copy->click();
     assert(page.config().fan1==page.config().fan2 && page.config().fan1[1]==77);
     undo->click();
-    assert(page.config().fan1==preset.fan1 && second->value()==77);
+    assert(page.config().fan1==preset.fan1 && page.config().fan2[1]==77);
     undo->click();
     assert(page.config()==preset && !undo->isEnabled());
     drag(plot,60,70,100);
-    assert(second->value()==preset.fan2[2]);
-    drag(plot,60,second->value(),50);
-    assert(second->value()==preset.fan2[0]);
+    assert(page.config().fan2[1]==preset.fan2[2]);
+    drag(plot,60,page.config().fan2[1],50);
+    assert(page.config().fan2[1]==preset.fan2[0]);
     const auto limited=page.config();
     drag(plot,85,100,80);
     assert(page.config()==limited && ktc::curve::valid(limited));
-    first->setValue(65);
+    fan1->click();
+    drag(plot,45,page.config().fan1[0],65);
     assert(fan1->isChecked() && page.config().fan1[0]==65);
     copy->click();
     assert(page.config().fan2==page.config().fan1 && page.config().fan2[0]==65);
     assert(requests.empty());
     button("Früh kühlen")->click();
     assert(page.config()==ktc::curve::early());
-    first->setValue(ktc::curve::minDuty);
+    drag(plot,45,page.config().fan1[0],ktc::curve::minDuty);
     const auto changed=page.config();
     assert(changed.fan1.front()==ktc::curve::minDuty && changed.fan2==ktc::curve::early().fan2);
-    first->setValue(ktc::curve::maxDuty);
+    drag(plot,45,page.config().fan1[0],ktc::curve::maxDuty);
     assert(page.config().fan1.front()==changed.fan1[1]);
-    first->setValue(ktc::curve::minDuty);
+    drag(plot,45,page.config().fan1[0],ktc::curve::minDuty);
+    page.findChild<QLineEdit *>("coolingName")->setText("Custom");
+    page.findChild<QPushButton *>("saveCooling")->click();
+    assert(ktc::modes::load()->curves.value("Custom")==changed);
+    auto *profiles=page.findChild<QComboBox *>("coolingProfiles");
+    assert(profiles->currentText()=="Custom");
+    button("Gaming")->click();
+    profiles->activated(profiles->currentIndex());
+    assert(page.config()==changed);
     const auto path=sandbox.filePath("KeyTempControl/curves.json");
     assert(!QFile::exists(path));
     button("Als Basis übernehmen")->click();
@@ -683,7 +696,7 @@ int main(int argc,char **argv) {
     assert(!plot->isEnabled());
     drag(plot,60,changed.fan1[1],95);
     undo->click();
-    assert(program->isChecked() && !board->isChecked() && !first->isEnabled());
+    assert(program->isChecked() && !board->isChecked() && !plot->isEnabled());
     button("Gaming")->click();
     assert(page.config()==changed);
     board->click();
@@ -751,23 +764,22 @@ int main(int argc,char **argv) {
     page.syncLogin();
     page.setBackend(true,false,"Mainboard",true,false);
     page.sample(recent(live));
-    auto *last=page.findChild<QSpinBox *>("fan2point8");
-    auto *high=page.findChild<QSpinBox *>("fan2point7");
+    page.openEditor();
     auto *limits=page.findChild<QLabel *>("curveLimits");
-    assert(last && high && limits && last->isHidden() && program->isEnabled());
+    assert(limits && ktc::curve::anchors(page.config()).size()==5 && program->isEnabled());
     const auto quiet=ktc::curve::quiet();
     auto *quietButton=button("Leise");
     quietButton->click();
     assert(page.config()==quiet && !program->isEnabled() && !login->isEnabled());
     assert(program->toolTip().contains("0.3.5") && limits->text().contains("30 %"));
-    assert(!last->isHidden() && !last->isEnabled() && last->value()==100);
-    assert(locked->isEnabled() && locked->value()==50 && locked->minimum()==50);
-    assert(first->minimum()==30 && high->minimum()==95);
+    assert(page.config().fan2[8]==100 && page.config().fan2[4]==50);
+    assert(ktc::curve::minimumAt(page.config(),4)==50);
+    assert(ktc::curve::minimumAt(page.config(),0)==30 && ktc::curve::minimumAt(page.config(),7)==95);
     assert(ktc::curve::loadSaved(error)==changed && requests.size()==2);
     assert(!page.grab().isNull());
     fan2->click();
     drag(plot,50,30,34,false,ktc::curve::quietMinDuty);
-    assert(second->value()==34 && page.config().fan1==quiet.fan1);
+    assert(page.config().fan2[1]==34 && page.config().fan1==quiet.fan1);
     copy->click();
     assert(page.config().layout==ktc::curve::Layout::Quiet && page.config().fan1[1]==34);
     undo->click();
@@ -778,15 +790,15 @@ int main(int argc,char **argv) {
     drag(plot,85,100,96,false,ktc::curve::quietMinDuty);
     assert(page.config()==quiet);
     undo->click();
-    assert(page.config()==changed && last->isHidden() && !locked->isEnabled());
-    assert(first->minimum()==ktc::curve::minDuty && program->isEnabled());
+    assert(page.config()==changed && ktc::curve::anchors(page.config()).size()==5 && page.config().fan2[4]==100);
+    assert(ktc::curve::minimumAt(page.config(),0)==ktc::curve::minDuty && program->isEnabled());
     quietButton->click();
     button("Als Basis übernehmen")->click();
     assert(ktc::curve::loadSaved(error)==quiet && !login->isEnabled());
     button("Früh kühlen")->click();
-    assert(page.config()==ktc::curve::early() && last->isHidden());
+    assert(page.config()==ktc::curve::early() && ktc::curve::anchors(page.config()).size()==5);
     undo->click();
-    assert(page.config()==quiet && !last->isHidden() && !program->isEnabled());
+    assert(page.config()==quiet && ktc::curve::anchors(page.config()).size()==9 && !program->isEnabled());
     program->click();
     assert(requests.size()==2);
     page.setBackend(true,false,"Mainboard",true,true);

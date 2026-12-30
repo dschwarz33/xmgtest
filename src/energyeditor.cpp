@@ -319,8 +319,35 @@ void EnergyEditor::bindRules(Control *control,Start start,Stop stop) {
 bool EnergyEditor::active() const {
     return state_==State::Starting || state_==State::Active || state_==State::Withdrawing || state_==State::Releasing;
 }
+bool EnergyEditor::manageModes(bool reserve) {
+    if (state_!=State::Idle || managed_==reserve) return false;
+    ++epoch_;
+    managed_=reserve;
+    updateUi();
+    return true;
+}
+bool EnergyEditor::readyForMode() const {
+    return managed_ && state_==State::Idle && control_ && !blocked_ && !control_->busy() &&
+        isEnabled() && fresh_.remainingMs()>0 && !effective_.isEmpty() && !control_->profileOwner().isEmpty();
+}
+QString EnergyEditor::feedback() const {return note_->text();}
+bool EnergyEditor::startMode(const QString &name,const QString &power,const std::optional<curve::Curve> &cooling) {
+    if (!readyForMode() || (cooling && !curve::valid(*cooling))) return false;
+    // PPD only offers temporary holds for performance and power-saver.
+    // Never replace a different system-wide baseline behind the user's back.
+    if (power=="balanced" && effective_!="balanced") {
+        note_->setText(ui::tr("Bitte unter Energie zuerst das Fedora-Grundprofil Ausgeglichen auswählen.",
+                              "Select Balanced as the Fedora baseline under Power first."));
+        return false;
+    }
+    begin({name,{},power,power,false,cooling},false,sample_clock::bootMs());
+    return active();
+}
+void EnergyEditor::stopMode() {
+    if (managed_) end(ui::tr("Modus beendet.","Mode ended."),false);
+}
 bool EnergyEditor::hasAutomaticRule() const {
-    return std::any_of(rules_.cbegin(),rules_.cend(),[](const auto &r){return r.automatic;});
+    return !managed_ && std::any_of(rules_.cbegin(),rules_.cend(),[](const auto &r){return r.automatic;});
 }
 bool EnergyEditor::automationReady() const {
     return state_==State::Idle && control_ && !blocked_ && isEnabled() &&
@@ -331,8 +358,8 @@ void EnergyEditor::updateUi() {
     const bool waiting=state_==State::Starting;
     const bool watching=hasAutomaticRule();
     if (control_) control_->reserveApplicationProfile(active() && !target_.isEmpty());
-    form_->setEnabled(idle);
-    run_->setEnabled(idle && control_ && !blocked_);
+    form_->setEnabled(idle && !managed_);
+    run_->setEnabled(idle && !managed_ && control_ && !blocked_);
     release_->setEnabled(waiting || state_==State::Active);
     release_->setText(waiting?ui::tr("Anfrage zurückziehen","Withdraw request"):ui::tr("Profil beenden","Stop profile"));
     if (idle) summary_->setText(watching?ui::tr("Automatik bereit","Automatic rules ready"):ui::tr("Automatik aus","Automatic rules off"));
@@ -379,7 +406,7 @@ void EnergyEditor::observe(const QJsonObject &sample,bool blocked) {
 void EnergyEditor::poll() {
     if (active() && !fresh_.remainingMs())
         end(ui::tr("Messdaten abgelaufen.","Sensor readings expired."));
-    if (!isEnabled() || blocked_ || scanning_ || !control_ || state_==State::Closed || state_==State::Withdrawing || state_==State::Releasing ||
+    if (managed_ || !isEnabled() || blocked_ || scanning_ || !control_ || state_==State::Closed || state_==State::Withdrawing || state_==State::Releasing ||
         !fresh_.remainingMs() || (active() && !automatic_)) return;
     QSet<QString> wanted;
     for (const auto &rule:std::as_const(rules_)) if (rule.automatic) wanted.insert(apps::key(rule.executable));
@@ -412,7 +439,8 @@ void EnergyEditor::choose(const apps::Scan &result) {
 }
 void EnergyEditor::begin(apps::Rule rule,bool automatic,qint64 startedMs) {
     if (!isEnabled() || !control_ || state_!=State::Idle || control_->busy() || blocked_ || !fresh_.remainingMs()) return;
-    const auto error=apps::validate({rule});
+    const bool baselineOnly=managed_ && rule.ac=="balanced" && rule.battery==rule.ac && rule.ac==effective_;
+    const auto error=baselineOnly ? QString{} : apps::validate({rule});
     if (!error.isEmpty()) {note_->setText(error);return;}
     if (rule.ac!=rule.battery && !plugged_) {
         note_->setText(ui::tr("Stromversorgung unbekannt.","Power source unknown."));
