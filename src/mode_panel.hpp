@@ -38,6 +38,9 @@ private:
     void select(int index);
     bool reserve();
     void scan();
+    void previewRules();
+    void clearPreview();
+    void showMatch(const modes::Match &match,bool preview);
     void change(int index);
     void fail(const QString &reason);
     void advance();
@@ -54,7 +57,8 @@ private:
     modes::Config config_;
     std::array<Tile,modes::Count> tiles_{};
     QLabel *status_,*trigger_;
-    QPushButton *automatic_,*legacy_;
+    QPushButton *automatic_,*legacy_,*preview_;
+    bool previewing_=false;
     QComboBox *fallback_;
     QTimer tick_;
     int desired_=-1,previous_=-1,misses_=0;

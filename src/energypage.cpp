@@ -3,7 +3,8 @@
 #include "energyview.hpp"
 #include "powermizer.hpp"
 #include "language.hpp"
-#include "mode_edit.hpp"
+#include "power_presets.hpp"
+#include "power_strip.hpp"
 #include <QDialog>
 #include <QTime>
 #include <QScrollArea>
@@ -20,6 +21,8 @@ namespace ktc {
 namespace {
 constexpr auto orange="#ffb573",mint="#58e0c0",blue="#89bdff",muted="#2b4756";
 constexpr int percent=100;
+// Keep the profile picker and GPU controls readable side by side.
+constexpr int columnWidthPx=384;
 QDialog *popup(QWidget *parent,QWidget *content,const QString &title) {
     auto *dialog=new QDialog(parent);
     dialog->setWindowTitle(title);
@@ -88,33 +91,16 @@ EnergyPage::EnergyPage(QWidget *profile,QWidget *parent):QWidget(parent),profile
     auto *layout=new QVBoxLayout(this);
     layout->setContentsMargins(0,14,0,0);
     layout->setSpacing(12);
-    auto *power=box(layout,{});
-    auto *header=new QHBoxLayout;
-    cpu_=text("CPU","heading");
-    cpu_->setStyleSheet("color:#ffb573;font-size:23px");
-    gpu_=text("GPU","heading");
-    gpu_->setStyleSheet("color:#58e0c0;font-size:23px");
-    for (auto *value:{cpu_,gpu_}) {
-        value->setWordWrap(false);
-        header->addWidget(value,1,Qt::AlignCenter);
-    }
-    power->addLayout(header);
-    auto *columns=new QHBoxLayout;
-    columns->setSpacing(12);
-    layout->addLayout(columns);
+    layout->addWidget(power_=new PowerStrip);
+    columns_=new QBoxLayout(QBoxLayout::TopToBottom);
+    columns_->setObjectName("energyColumns");
+    columns_->setSpacing(12);
+    layout->addLayout(columns_);
     auto *left=new QVBoxLayout;
     auto *right=new QVBoxLayout;
-    columns->addLayout(left,1);
-    columns->addLayout(right,1);
-    auto *presets=box(left,ui::tr("XMG-Energieprofile","XMG power profiles"));
-    summary_=text({},"plain");
-    summary_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-    summary_->setWordWrap(true);
-    presets->addWidget(summary_);
-    auto *edit=new QPushButton(ui::tr("Profil erstellen oder bearbeiten …","Create or edit profile …"));
-    edit->setObjectName("editEnergy");
-    presets->addWidget(edit);
-    connect(edit,&QPushButton::clicked,this,[this]{modes::editPower(this,[this]{updatePresets();});});
+    columns_->addLayout(left,1);
+    columns_->addLayout(right,1);
+    left->addWidget(presets_=new PowerPresets);
     auto *cpu=box(left,"AMD Ryzen");
     cpuClock_=line(cpu,ui::tr("Auslastung und Takt","Utilization and clock"));
     cpuGauge_=gauge(cpu,ui::tr("CPU-Auslastung","CPU load"),orange);
@@ -170,25 +156,30 @@ EnergyPage::EnergyPage(QWidget *profile,QWidget *parent):QWidget(parent),profile
     layout->addStretch();
 }
 
+void EnergyPage::resizeEvent(QResizeEvent *event) {
+    QWidget::resizeEvent(event);
+    const int left=columns_->itemAt(0)->minimumSize().width();
+    const int right=columns_->itemAt(1)->minimumSize().width();
+    const int threshold=std::max(2*columnWidthPx,left+right)+columns_->spacing();
+    columns_->setDirection(width()>threshold?QBoxLayout::LeftToRight:QBoxLayout::TopToBottom);
+}
+
 void EnergyPage::showProfiles() {oldDialog_->open();}
 void EnergyPage::showDetails() {detailsDialog_->open();}
 void EnergyPage::showTuned() {tunedDialog_->open();}
-void EnergyPage::showEvent(QShowEvent *event) {
-    QWidget::showEvent(event);
-    updatePresets();
-}
-void EnergyPage::updatePresets() {
-    const auto config=modes::load();
-    summary_->setText(config ? ui::tr("%1 Profile   ·   Fedora, AMD und NVIDIA","%1 profiles   ·   Fedora, AMD and NVIDIA").arg(config->powers.size()) :
-                      ui::tr("Profildatei nicht lesbar.","Profile file unreadable."));
+void EnergyPage::showActivePower(const QString &mode,const QString &preset) {
+    presets_->showActive(mode,preset);
 }
 bool EnergyPage::reserveModes(bool reserve) {
     if ((reserve && mizer_->busy()) || !editor_->manageModes(reserve)) return false;
     managed_=reserve;
+    presets_->setLocked(reserve || benchmark_);
     mizer_->setEnabled(!reserve && editor_->isEnabled());
     return true;
 }
 void EnergyPage::benchmarkActive(bool active) {
+    benchmark_=active;
+    presets_->setLocked(active || managed_);
     profile_->setEnabled(!active);
     mizer_->setEnabled(!active && !managed_);
     editor_->setEnabled(!active || ruleActive());
@@ -196,11 +187,13 @@ void EnergyPage::benchmarkActive(bool active) {
 }
 void EnergyPage::benchmarkSample(const QJsonObject &row) {details_->benchmarkSample(row);}
 void EnergyPage::shutdown() {
+    presets_->setLocked(true);
     editor_->shutdown();
     mizer_->shutdown();
 }
 
 bool EnergyPage::changing() const {return mizer_->busy() || ruleActive();}
+void EnergyPage::appendPower(const QJsonObject &sample) {power_->append(sample);}
 void EnergyPage::push(const QJsonObject &s) {
     details_->push(s);
     const auto state=s["energy"]["powerd"].toString();
@@ -211,8 +204,7 @@ void EnergyPage::push(const QJsonObject &s) {
         return quality.value(key).toObject().value("state")=="valid" ? s.value(key) : QJsonValue();
     };
     tuned_->setProfile(value("profile").toString());
-    cpu_->setText(ui::tr("CPU-Paket   ","CPU package   ")+reading(value("cpu_w"),"W",1));
-    gpu_->setText("GPU   "+reading(value("gpu_w"),"W",1));
+    power_->present(s);
     cpuClock_->setText(reading(value("cpu_pct"),"%")+"   ·   "+reading(value("cpu_mhz"),"MHz"));
     progress(cpuGauge_,value("cpu_pct"));
     source_->setText(value("ac_online").isBool()?(value("ac_online").toBool()?ui::tr("Netzbetrieb","AC power"):ui::tr("Netz getrennt","Disconnected")):ui::tr("Unbekannt","Unknown"));

@@ -50,6 +50,11 @@ struct Config {
 [[nodiscard]] Config defaults();
 [[nodiscard]] bool validName(const QString &name);
 [[nodiscard]] bool valid(const Config &config);
+struct Match {
+    int selected;
+    QStringList hits,otherModes;
+};
+[[nodiscard]] Match resolve(const Config &config,const QSet<QString> &found);
 [[nodiscard]] int choose(const Config &config,const QSet<QString> &found);
 [[nodiscard]] QSet<QString> wanted(const Config &config);
 // Callers keep the prior value if a locked, malformed or newer file is found.

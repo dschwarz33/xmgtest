@@ -11,7 +11,8 @@ Control Center für das XMG NEO 16 A25 unter Fedora und KDE. Die Qt-Oberfläche 
 | Bereich | Möglichkeiten |
 | --- | --- |
 | Dashboard | CPU, GPU, RAM, Netzwerk, Laufwerke, USB-Aktionen und gruppierte Prozesse |
-| Gamer Modus | Gamer, Ausgeglichen und Energiesparen mit Regeln für Anwendungen, Notebook-Kühlung, OASIS, Energie und WLAN |
+| Gamer Modus | Gamer, Ausgeglichen und Energiesparen mit Regeltest für Anwendungen, Notebook-Kühlung, OASIS und WLAN |
+| [Energie](docs/DASHBOARD.md#energie) | CPU- und GPU-Leistung mit Verlauf und Spitzenwerten sowie Vorschau und Verwaltung der Energieprofile |
 | Diagnose | Sensorverläufe, Aufnahmen, Vorfälle und Netzwerkdiagnose |
 | Benchmark | Messläufe planen und Ergebnisse vergleichen |
 | OASIS | Eigene externe Kühlung verbinden und überwachen |
@@ -24,7 +25,7 @@ Die Abbildungen zeigen simulierte Messwerte. Welche Sensoren und Steuerfunktione
 Benötigt werden Linux, Git, ein C++20-Compiler, CMake ab 3.22, Ninja, pkg-config, Qt ab 6.4 mit Widgets, Core, Concurrent, Network, D-Bus und SVG sowie Python 3. Für die vollständigen Tests werden zusätzlich D-Bus, die Python-Bindungen für D-Bus und GObject sowie Node.js verwendet. XCB Present und NVML sind optional. Für USB-Aktionen sind UDisks2 und ein aktuelles `lsblk` erforderlich.
 
 ```sh
-git clone --branch release/v0.27.1 --single-branch https://github.com/dschwarz33/xmgtest.git
+git clone --branch release/v0.28.0 --single-branch https://github.com/dschwarz33/xmgtest.git
 cd xmgtest
 umask 077
 cmake --preset release

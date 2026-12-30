@@ -26,6 +26,8 @@ Für eine automatische Auswahl zuerst die Anwendungen in den Kacheln markieren. 
 
 **Ohne Treffer** legt den Standard fest. Voreingestellt ist Ausgeglichen. Bei mehreren Treffern gilt die Reihenfolge der Kacheln von links nach rechts. Die Übersicht zeigt die auslösende App an. Die App prüft die Prozessliste alle drei Sekunden. Für die Rückkehr zum Standard wartet sie einen zweiten Durchlauf ab. Steam und `PathOfExileSteam.exe` sind Beispiele im Gamer-Modus. Soll nur das Spiel zählen, entferne das Häkchen bei Steam.
 
+Mit **Regeln testen** siehst du bei ausgeschalteter Automatik und beendetem Modus, was jetzt passieren würde. Der Test liest einmal die laufenden Anwendungen. Er nennt die auslösende App und zeigt auch Treffer in nachrangigen Modi an. Ohne passende App erscheint der gewählte Standard. Du kannst den Test nach einer Änderung wiederholen. Er speichert nichts und schaltet kein Profil um.
+
 **Automatik einschalten** zeigt alle drei Profile zur Bestätigung. Sie kann ab dem nächsten Programmstart auch im Infobereich aktiv werden. Zum Bearbeiten zuerst die Automatik ausschalten. Bei ausbleibender Bestätigung einer Übernahme den Status in der Übersicht prüfen. Die lokale Profildatei ist `~/.config/KeyTempControl/modes.json`. Bisherige Anwendungsprofile bleiben erhalten und sind über **Bisherige Profile** erreichbar, sofern vorhanden.
 
 Beim Wechsel von 0.26.0 wird aus der Kachel Performance die Kachel Energiesparen. Das bisherige Standardprofil der Kachel wechselt zu Energiesparen. Eigene Profilzuweisungen und die Performance-Vorlage im Energie-Editor bleiben erhalten. Wenn das neue Standardprofil oder die neue Priorität eine bestehende Automatik verändern könnte, schalte sie nach der Prüfung erneut ein.
@@ -43,7 +45,11 @@ Ein Modus startet die OASIS-Kurve nur bei passender Zuordnung, bestehender Verbi
 
 ### Energie
 
-Unter **Energie → XMG-Energieprofile** speicherst du einen Namen, das Fedora-Profil, die AMD-Zuordnung und bei Bedarf den NVIDIA-PowerMizer-Modus. Zum Ändern ein vorhandenes Profil als Vorlage auswählen. **Profile bearbeiten …** und **Profilprüfung …** öffnen die Fedora-Werkzeuge. **In Diagnose ansehen** zeigt aktuelle AMD- und NVIDIA-Signale unter **Diagnose → System**. Fehlende Messwerte bleiben als unbekannt gekennzeichnet.
+Die drei Leistungskacheln zeigen aktuelle Wattwerte und den Verlauf der letzten 30 Sekunden. **CPU + GPU** addiert nur zwei gültige Werte aus demselben Messpunkt. Auch der Spitzenwert basiert auf diesen Summen. Display und weitere Verbraucher sind darin nicht enthalten. Ein Strich kennzeichnet fehlende Messwerte.
+
+Unter **Energie → XMG-Energieprofile** zeigt die Auswahl das Fedora-Profil, die AMD-Zuordnung, den NVIDIA-PowerMizer-Modus und die zugeordneten Modi. Die Vorschau lässt die aktiven Systemeinstellungen unverändert. **Neu …** legt ein Profil an. **Bearbeiten …** ändert das gewählte Profil. Über **Kopieren …** speicherst du eine Variante unter eigenem Namen. **Löschen …** ist nur für eigene Profile ohne Zuordnung verfügbar und fragt vor dem Entfernen nach. Zum Bearbeiten zuerst den aktiven Modus, die Automatik oder den Messlauf beenden. Profile ordnest du unter **Übersicht → Einrichten** zu.
+
+**Profile bearbeiten …** und **Profilprüfung …** öffnen die Fedora-Werkzeuge. **In Diagnose ansehen** zeigt aktuelle AMD- und NVIDIA-Signale unter **Diagnose → System**. Fehlende Messwerte bleiben als unbekannt gekennzeichnet.
 
 - Fedora steuert die AMD-Einstellungen über die örtliche TuneD-Zuordnung. Du kannst dieser Zuordnung folgen oder das konkrete Profilpaar für Netz und Akku festlegen. Vor dem Start prüft die App eine feste Zuordnung. Die Systemdateien bleiben unverändert.
 - Leistung und Energiesparen unterstützen temporäre Anforderungen. Für den Modus mit dem Profil Ausgeglichen muss das Fedora-Grundprofil bereits Ausgeglichen sein. Eine manuelle Auswahl im Fedora-Widget bleibt nach dem Beenden bestehen.

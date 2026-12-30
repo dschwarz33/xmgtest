@@ -1,11 +1,13 @@
 #pragma once
 #include "modes.hpp"
 #include <functional>
+class QDialog;
 class QWidget;
 namespace ktc {class OasisPanel;}
 namespace ktc::modes {
 void editMode(QWidget *parent,const Config &before,int index,std::function<void()> changed,OasisPanel *oasis=nullptr);
-void editPower(QWidget *parent,std::function<void()> changed);
+[[nodiscard]] QDialog *editPower(QWidget *parent,const Config &before,const QString &preset,bool duplicate,
+               std::function<void(const QString &)> changed);
 [[nodiscard]] QString gpuLabel(int value);
 [[nodiscard]] QString networkLabel(const Mode &mode);
 }

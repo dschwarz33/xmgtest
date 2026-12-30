@@ -19,6 +19,7 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QTemporaryDir>
 #include <QThread>
 #include <cassert>
@@ -81,6 +82,17 @@ int main(int argc,char **argv) {
     app.setStyleSheet(center::styleSheet());
     Control control(nullptr,root.filePath("unused"));
     EnergyPage energy(control.profilePage());
+    // Exercise both layout transitions while all device widgets stay hidden.
+    const auto columns=[&](int width) {
+        const auto old=energy.size();
+        energy.resize(width,900);
+        QResizeEvent resize(energy.size(),old);
+        QApplication::sendEvent(&energy,&resize);
+        return energy.findChild<QBoxLayout *>("energyColumns")->direction();
+    };
+    assert(columns(1120)==QBoxLayout::LeftToRight);
+    assert(columns(660)==QBoxLayout::TopToBottom);
+    assert(columns(1120)==QBoxLayout::LeftToRight);
     CurvePage cooling;
     energy.bindRules(&control,[](const curve::Curve &,quint64)->bool{std::abort();},[](quint64){std::abort();});
     gaming::Page network(std::make_shared<netdiag::Feed>());
@@ -104,14 +116,13 @@ int main(int argc,char **argv) {
     auto *fallback=panel.findChild<QComboBox *>("modeFallback");
     assert(fallback->itemData(0).toInt()==modes::Gamer && fallback->currentData().toInt()==modes::Balanced &&
            fallback->itemData(2).toInt()==modes::Saving);
-    bool saved=false;
-    modes::editPower(&panel,[&]{saved=true;});
-    auto *power=QApplication::activeModalWidget();
-    assert(power);
+    QString saved;
+    auto *power=modes::editPower(&panel,modes::defaults(),{},false,[&](const QString &key){saved=key;});
+    assert(power && power==QApplication::activeModalWidget());
     waitFor([&]{return save(power)->isEnabled();});
     power->findChild<QLineEdit *>("energyName")->setText("Work");
     save(power)->click();
-    assert(saved && modes::load()->powers.value("Work").fedora=="balanced");
+    assert(saved=="Work" && modes::load()->powers.value("Work").fedora=="balanced");
     panel.hide();
     panel.show();
     panel.findChild<QPushButton *>("editMode2")->click();
@@ -154,6 +165,20 @@ int main(int argc,char **argv) {
     assert(external && external->target==device.modeTarget() && external->curve==*modes::preset("quiet"));
     assert(config->modes[modes::Gamer].programs==QStringList{"mode_panel_test"});
     assert(!config->modes[modes::Gamer].network && config->modes[modes::Gamer].wifi.isNull());
+    auto *preview=panel.findChild<QPushButton *>("modePreview");
+    auto *trigger=panel.findChild<QLabel *>("modeTrigger");
+    preview->click();
+    assert(!preview->isEnabled());
+    preview->click();
+    waitFor([&]{return preview->isEnabled();});
+    assert(trigger->isVisible() && trigger->text().contains("mode_panel_test") && trigger->text().contains("Gamer"));
+    assert(!panel.reserved() && !energy.ruleActive() && !device.modeOwned() && modes::load()==config);
+    // A hidden/reloaded page invalidates an outstanding preview.
+    preview->click();
+    panel.hide();
+    panel.show();
+    waitFor([&]{return preview->isEnabled();});
+    assert(!trigger->isVisible() && !panel.reserved());
     auto *standard=panel.findChild<QPushButton *>("selectMode0");
     auto *automatic=panel.findChild<QPushButton *>("modeAutomatic");
     answer(standard,QMessageBox::Cancel);
@@ -174,7 +199,7 @@ int main(int argc,char **argv) {
     assert(panel.reserved());
     assert(energy.rules()->readyForMode());
     waitFor([&]{return panel.activeName()==modes::name(modes::Balanced);});
-    assert(energy.ruleActive() && !automatic->isEnabled());
+    assert(energy.ruleActive() && !automatic->isEnabled() && !preview->isEnabled());
     standard->click();
     waitFor([&]{return !panel.reserved();});
     assert(!energy.ruleActive());

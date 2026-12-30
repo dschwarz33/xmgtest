@@ -1,5 +1,11 @@
 # Versionsverlauf
 
+## 0.28.0
+
+- **Gamer Modus → Übersicht → Regeln testen** zeigt, welcher Modus bei den gerade laufenden Anwendungen gewinnen würde. Der Test erklärt die Reihenfolge der Treffer und ändert keine Einstellungen.
+- **Energie** zeigt die Leistung von CPU-Paket und GPU einzeln und zusammen. Jede Kachel enthält einen Verlauf und den höchsten Messwert der letzten 30 Sekunden.
+- **XMG-Energieprofile** zeigt Fedora, AMD, NVIDIA und die zugeordneten Modi direkt in der Vorschau. Du kannst Profile kopieren und eigene, unbenutzte Profile nach Rückfrage löschen.
+
 ## 0.27.1
 
 - **Gamer Modus → Einrichten** zeigt auf schmalen Bildschirmen eigene Reiter für Profile und Anwendungen. Auf breiten Bildschirmen stehen beide Bereiche nebeneinander.

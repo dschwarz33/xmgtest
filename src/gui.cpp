@@ -685,6 +685,7 @@ private:
             cards[i].trend->append(d.value("elapsed_ms").toInteger(),
                                    quality::usable(d,keys[i]) ? d.value(keys[i]) : QJsonValue());
         home_->samples(d);
+        energy->appendPower(visible);
         graph->push(d);
         refreshLabels();
         if (recording.active()) {

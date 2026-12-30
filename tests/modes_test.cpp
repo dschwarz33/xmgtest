@@ -29,6 +29,10 @@ int main(int argc,char **argv) {
     assert(choose(c,{"render"})==Saving);
     assert(choose(c,{"render","steam"})==Gamer);
     assert(choose(c,{apps::key("pathofexilesteam.exe")})==Gamer);
+    const auto match=resolve(c,{"render","music","steam"});
+    assert(match.selected==Gamer && match.hits==QStringList{"steam"});
+    assert((match.otherModes==QStringList{name(Balanced),name(Saving)}));
+    assert(resolve(c,{}).hits.isEmpty() && resolve(c,{"music"}).hits==QStringList{"music"});
     assert(wanted(c).size()==4);
     assert(save(base,c) && load()==c);
     assert(!save(base,base));

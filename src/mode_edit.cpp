@@ -17,7 +17,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -96,6 +95,16 @@ struct Form {
         changed();
     }
 };
+QString copyName(const Config &before,const QString &preset) {
+    const auto suffix=tr(" – Kopie"," – Copy");
+    // Reserve room for the suffix even for a maximum-length original.
+    for (int n=1;n<=apps::maxRules+1;++n) {
+        const auto ending=n==1?suffix:suffix+" "+QString::number(n);
+        const auto candidate=preset.left(apps::maxTitle-ending.size()).trimmed()+ending;
+        if (!before.powers.contains(candidate)) return candidate;
+    }
+    return {};
+}
 QComboBox *selection(const QString &id) {
     auto *box=new QComboBox;
     box->setObjectName(id);
@@ -116,19 +125,11 @@ QString networkLabel(const Mode &mode) {
     if (!mode.network) return tr("Aus","Off");
     return mode.switchWifi ? tr("Profilwechsel","Switch profile") : tr("Aktuelles WLAN","Current Wi-Fi");
 }
-void editPower(QWidget *parent,std::function<void()> changed) {
-    const auto loaded=load();
-    if (!loaded || loaded->automatic) {
-        QMessageBox::information(parent,tr("Energieprofile","Power profiles"),loaded ?
-            tr("Zum Bearbeiten zuerst die Modusautomatik ausschalten.","Disable automatic switching before editing.") :
-            tr("Die Profildatei ist nicht lesbar.","The profile file is unreadable."));
-        return;
-    }
-    const auto before=*loaded;
-    const Form f(parent,tr("XMG-Energieprofil","XMG power profile"));
-    auto *list=selection("energyPresets");
-    list->addItem(tr("Neues Profil","New profile"));
-    list->addItems(before.powers.keys());
+QDialog *editPower(QWidget *parent,const Config &before,const QString &preset,bool duplicate,
+                   std::function<void(const QString &)> changed) {
+    if (before.automatic || (!preset.isEmpty() && !before.powers.contains(preset))) return nullptr;
+    const Form f(parent,duplicate?tr("Energieprofil kopieren","Copy power profile"):
+        preset.isEmpty()?tr("Energieprofil erstellen","Create power profile"):tr("Energieprofil bearbeiten","Edit power profile"));
     auto *nameEdit=new QLineEdit;
     nameEdit->setObjectName("energyName");
     nameEdit->setMaxLength(apps::maxTitle);
@@ -140,7 +141,15 @@ void editPower(QWidget *parent,std::function<void()> changed) {
     for (int i=-1;i<=2;++i) gpu->addItem(gpuLabel(i),i);
     auto *amd=selection("modeAmd");
     amd->addItem(tr("Fedora folgen","Follow Fedora"),QString{});
-    f.rows->addRow(tr("Vorlage","Template"),list);
+    // Bind editing to the exact selection shown in the overview.
+    const auto selected=before.powers.value(preset);
+    nameEdit->setText(duplicate?copyName(before,preset):preset);
+    if (duplicate) nameEdit->selectAll();
+    if (!preset.isEmpty()) {
+        fedora->setCurrentIndex(fedora->findData(selected.fedora));
+        gpu->setCurrentIndex(gpu->findData(selected.nvidia));
+    }
+    nameEdit->setReadOnly(!duplicate && !preset.isEmpty());
     f.rows->addRow(tr("Name","Name"),nameEdit);
     f.rows->addRow("Fedora",fedora);
     f.rows->addRow("AMD · TuneD",amd);
@@ -148,7 +157,8 @@ void editPower(QWidget *parent,std::function<void()> changed) {
     f.notice->setText(tr("AMD folgt dem Fedora-Profil. Eine feste Zuordnung prüft das TuneD-Profil für Netz und Akku vor jedem Start.",
                          "AMD follows Fedora. A pinned choice checks the AC and battery TuneD profiles before each start."));
     auto *map=new QFutureWatcher<tuned::Snapshot>(f.dialog);
-    list->setEnabled(false);
+    amd->setEnabled(false);
+    fedora->setEnabled(false);
     f.save->setEnabled(false);
     QObject::connect(map,&QFutureWatcherBase::finished,f.dialog,[=]{
         const auto profiles=map->result();
@@ -156,24 +166,18 @@ void editPower(QWidget *parent,std::function<void()> changed) {
             const auto battery=profiles.battery.value(it.key());
             if (!battery.isEmpty()) amd->addItem(it.value()+(it.value()!=battery?" / "+battery:QString{}),it.key());
         }
-        list->setEnabled(true);
+        const bool pinned=!selected.amdAc.isEmpty();
+        const bool stale=pinned && (profiles.ac.value(selected.fedora)!=selected.amdAc ||
+                                     profiles.battery.value(selected.fedora)!=selected.amdBattery);
+        amd->setCurrentIndex(stale?-1:pinned?amd->findData(selected.fedora):0);
+        if (stale) f.notice->setText(tr("TuneD-Zuordnung geändert. Bitte AMD erneut auswählen.","TuneD mapping changed. Select AMD again."));
+        amd->setEnabled(true);
+        fedora->setEnabled(true);
         f.save->setEnabled(true);
     });
     QObject::connect(fedora,&QComboBox::activated,f.dialog,[=]{amd->setCurrentIndex(0);});
     QObject::connect(amd,&QComboBox::activated,f.dialog,[=](int i){
         if (i>0) fedora->setCurrentIndex(fedora->findData(amd->currentData()));
-    });
-    QObject::connect(list,&QComboBox::currentIndexChanged,f.dialog,[=](int index){
-        const auto key=list->currentText();
-        const auto p=before.powers.value(key);
-        nameEdit->setText(index?key:QString{});
-        fedora->setCurrentIndex(index?fedora->findData(p.fedora):0);
-        gpu->setCurrentIndex(index?gpu->findData(p.nvidia):0);
-        const auto profiles=map->result();
-        const bool pinned=index && !p.amdAc.isEmpty();
-        const bool stale=pinned && (profiles.ac.value(p.fedora)!=p.amdAc || profiles.battery.value(p.fedora)!=p.amdBattery);
-        amd->setCurrentIndex(stale?-1:pinned?amd->findData(p.fedora):0);
-        if (stale) f.notice->setText(tr("TuneD-Zuordnung geändert. Bitte AMD erneut auswählen.","TuneD mapping changed. Select AMD again."));
     });
     QObject::connect(f.save,&QPushButton::clicked,f.dialog,[=]{
         const auto key=nameEdit->text().trimmed();
@@ -181,18 +185,21 @@ void editPower(QWidget *parent,std::function<void()> changed) {
             f.notice->setText(tr("Bitte Profilnamen und AMD-Zuordnung prüfen.","Check the name and AMD mapping."));
             return;
         }
-        if (before.powers.contains(key) && (!list->currentIndex() || key!=list->currentText())) {
-            f.notice->setText(tr("Zum Ersetzen das vorhandene Profil als Vorlage auswählen.","Select the existing profile to replace it."));
+        if ((duplicate || preset.isEmpty()) && before.powers.contains(key)) {
+            f.notice->setText(tr("Name bereits vergeben. Bitte einen anderen Namen wählen.","Name in use. Choose another name."));
             return;
         }
         const auto profiles=map->result();
         const auto pin=amd->currentData().toString();
         auto next=before;
+        if (fedora->currentIndex()<0 || gpu->currentIndex()<0 ||
+            (!duplicate && !preset.isEmpty() && key!=preset)) return;
         next.powers[key]={fedora->currentData().toString(),profiles.ac.value(pin),profiles.battery.value(pin),gpu->currentData().toInt()};
-        f.commit(before,next,changed);
+        f.commit(before,next,[changed,key]{changed(key);});
     });
     map->setFuture(QtConcurrent::run([]{return tuned::inspect();}));
     f.dialog->open();
+    return f.dialog;
 }
 
 void editMode(QWidget *parent,const Config &before,int index,std::function<void()> changed,OasisPanel *oasis) {

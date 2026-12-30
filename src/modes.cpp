@@ -92,11 +92,23 @@ QSet<QString> wanted(const Config &c) {
     for (const auto &m:c.modes) for (const auto &p:m.programs) result.insert(apps::key(p));
     return result;
 }
-int choose(const Config &c,const QSet<QString> &found) {
-    for (const auto i:order)
-        for (const auto &p:c.modes[i].programs) if (found.contains(apps::key(p))) return i;
-    return c.fallback;
+Match resolve(const Config &c,const QSet<QString> &found) {
+    // The test button and the live controller must evaluate the same priority.
+    Match result{c.fallback,{},{}};
+    for (const auto i:order) {
+        for (const auto &p:c.modes[i].programs) {
+            if (!found.contains(apps::key(p))) continue;
+            if (result.hits.isEmpty()) result.selected=i;
+            if (i!=result.selected) {
+                result.otherModes<<name(i);
+                break;
+            }
+            result.hits<<p;
+        }
+    }
+    return result;
 }
+int choose(const Config &c,const QSet<QString> &found) {return resolve(c,found).selected;}
 bool valid(const Config &c) {
     if (c.fallback<0 || c.fallback>=Count || c.powers.size()>apps::maxRules ||
         c.curves.size()>apps::maxRules || (c.automatic && wanted(c).isEmpty())) return false;

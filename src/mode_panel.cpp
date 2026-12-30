@@ -113,16 +113,25 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
     title->setWordWrap(false);
     bar->addWidget(title);
     bar->addStretch();
-    bar->addWidget(text(ui::tr("Ohne Treffer","No match")));
+    preview_=new QPushButton(center::icon(Icon::Search,QColor("#89bdff")),
+        ui::tr("Regeln testen","Test rules"));
+    preview_->setObjectName("modePreview");
+    preview_->setToolTip(ui::tr("Zeigt einmalig, welcher Modus zu den laufenden Apps passt. Deine Einstellungen bleiben unverändert.",
+                                "Check which mode matches running apps once. Your settings stay unchanged."));
+    bar->addWidget(preview_);
+    automation->addLayout(bar);
+    auto *actions=new QHBoxLayout;
+    actions->addWidget(text(ui::tr("Ohne Treffer","No match")));
     fallback_=new QComboBox;
     fallback_->setObjectName("modeFallback");
     for (int i:modes::order) fallback_->addItem(modes::name(i),i);
-    bar->addWidget(fallback_);
+    actions->addWidget(fallback_);
+    actions->addStretch();
     automatic_=new QPushButton;
     automatic_->setObjectName("modeAutomatic");
     automatic_->setCheckable(true);
-    bar->addWidget(automatic_);
-    automation->addLayout(bar);
+    actions->addWidget(automatic_);
+    automation->addLayout(actions);
     automation->addWidget(text(ui::tr(
         "Alle 3 Sekunden werden die ausgewählten Apps geprüft. Nach zwei Prüfungen ohne Treffer gilt der Standard. "
         "Vorrang haben Gamer, dann Ausgeglichen, dann Energiesparen.",
@@ -134,12 +143,14 @@ ModePanel::ModePanel(EnergyPage *energy,CurvePage *cooling,gaming::Page *network
     automation->addWidget(status_=text({},"notice"));
     page->addStretch(5);
     connect(fallback_,&QComboBox::activated,this,[this](int index){
+        clearPreview();
         auto next=config_;
         next.fallback=fallback_->itemData(index).toInt();
         if (!reserved_ && !closing_ && !config_.automatic && modes::save(config_,next)) config_=next;
         else status_->setText(ui::tr("Auswahl nicht gespeichert.","Selection not saved."));
         render();
     });
+    connect(preview_,&QPushButton::clicked,this,&ModePanel::previewRules);
     connect(automatic_,&QPushButton::clicked,this,&ModePanel::toggleAutomatic);
     connect(cooling_,&CurvePage::manualHandback,this,[this]{
         if (reserved_ && !closing_ && desired_!=none && !config_.modes[desired_].fan.isEmpty())
@@ -157,6 +168,7 @@ void ModePanel::showEvent(QShowEvent *event) {
     if (!reserved_ && !closing_) reload();
 }
 void ModePanel::reload() {
+    clearPreview();
     const auto loaded=modes::load();
     valid_=bool(loaded);
     config_=loaded.value_or(modes::defaults());
@@ -190,7 +202,8 @@ void ModePanel::render() {
         t.use->setEnabled(live && !config_.automatic && (!reserved_ || desired_!=none));
     }
     legacy_->setEnabled(canEdit);
-    trigger_->setVisible(automatic() && !closing_);
+    trigger_->setVisible(!closing_ && !trigger_->text().isEmpty() && (automatic() || !reserved_));
+    preview_->setEnabled(live && canEdit && !previewing_);
     fallback_->setCurrentIndex(fallback_->findData(config_.fallback));
     fallback_->setEnabled(canEdit);
     automatic_->setChecked(config_.automatic);
@@ -293,7 +306,7 @@ bool ModePanel::reserve() {
     }
     failed_=false;
     reserved_=true;
-    trigger_->clear();
+    clearPreview();
     previous_=none;
     misses_=0;
     lastScan_=-1;
@@ -308,6 +321,46 @@ void ModePanel::select(int index) {
     if (closing_ || confirming_ || config_.automatic || !local_ || !valid_) return;
     if (reserved_ && desired_==index) {change(none);return;}
     if (confirm(index) && reserve()) change(index);
+}
+void ModePanel::clearPreview() {
+    ++generation_;
+    trigger_->clear();
+    trigger_->hide();
+}
+void ModePanel::showMatch(const modes::Match &match,bool preview) {
+    auto title=match.hits.isEmpty()?ui::tr("Keine passende App · Standard","No matching app · default"):
+                                   match.hits.join(", ");
+    title+="   →   "+modes::name(match.selected);
+    if (!match.otherModes.isEmpty())
+        title+=ui::tr("   ·   Vorrang vor ","   ·   Priority over ")+match.otherModes.join(", ");
+    if (preview) title=ui::tr("Vorschau · ","Preview · ")+title+
+        ui::tr("   ·   Kein Wechsel","   ·   No changes applied");
+    trigger_->setText(title);
+    trigger_->show();
+}
+void ModePanel::previewRules() {
+    // Read-only, single-shot scan. The result can never enter change() or
+    // grant consent, even when a real activation overtakes the worker.
+    if (!local_ || !valid_ || closing_ || reserved_ || confirming_ || config_.automatic || previewing_) return;
+    previewing_=true;
+    trigger_->setText(ui::tr("Prüfe laufende Anwendungen …","Checking running apps …"));
+    render();
+    auto *job=new QFutureWatcher<apps::Scan>(this);
+    connect(job,&QFutureWatcherBase::finished,this,[this,job,generation=generation_]{
+        const auto result=job->result();
+        job->deleteLater();
+        previewing_=false;
+        if (closing_) return;
+        if (generation==generation_ && !reserved_ && !config_.automatic) {
+            if (modes::load()!=config_)
+                trigger_->setText(ui::tr("Profile geändert. Übersicht erneut öffnen.","Profiles changed. Reopen the overview."));
+            else if (!result.current(sample_clock::bootMs()))
+                trigger_->setText(ui::tr("Keine aktuelle Prozessliste. Erneut testen.","No current process list. Try again."));
+            else showMatch(modes::resolve(config_,result.found),true);
+        }
+        render();
+    });
+    job->setFuture(QtConcurrent::run(apps::scan,modes::wanted(config_)));
 }
 void ModePanel::scan() {
     if (scanning_ || !automatic() || closing_) return;
@@ -324,14 +377,12 @@ void ModePanel::scan() {
             return;
         }
         lastScan_=result.startedMs;
-        const int chosen=modes::choose(config_,result.found);
-        QStringList hits;
-        for (const auto &p:config_.modes[chosen].programs) if (result.found.contains(apps::key(p))) hits<<p;
-        trigger_->setText(hits.isEmpty()?ui::tr("Keine passende App · Standard ist ","No matching app · default is ")+modes::name(chosen):
-            hits.join(", ")+"   →   "+modes::name(chosen));
+        const auto match=modes::resolve(config_,result.found);
+        const auto chosen=match.selected;
+        showMatch(match,false);
         if (chosen==desired_) {misses_=0;return;}
         if (previous_!=chosen) {previous_=chosen;misses_=0;}
-        if (desired_!=none && hits.isEmpty() && ++misses_<apps::missesToRelease) {
+        if (desired_!=none && match.hits.isEmpty() && ++misses_<apps::missesToRelease) {
             trigger_->setText(ui::tr("Kein Treffer · warte auf zweite Prüfung","No match · waiting for a second check"));
             return;
         }
@@ -348,6 +399,7 @@ void ModePanel::cancelGpu() {
 }
 void ModePanel::change(int index) {
     desired_=index;
+    energy_->showActivePower({},{});
     cancelGpu();
     if (oasis_) oasis_->stopMode();
     network_->stopMode();
@@ -459,6 +511,7 @@ void ModePanel::advance() {
         }
         if (m.oasis && oasis_) (void)oasis_->startMode(m.oasis->target,m.oasis->curve);
         state_=State::Running;
+        energy_->showActivePower(modes::name(desired_),m.power);
         render();
     }
     if (state_==State::Running) {
