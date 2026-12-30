@@ -222,6 +222,8 @@ public:
         localSession=diagnosis->ownsSession() && !previewMode;
         if (localSession) network=std::make_shared<netdiag::Feed>();
         gamingPage=new gaming::Page(network);
+        gamingPage->openDiagnostics=[this]{shell_->go("network");};
+        gamingPage->openModes=[this]{shell_->go("gamermode");};
         netView->setControl(bool(network));
         connect(netView,&netdiag::NetworkView::startRequested,this,
                 [this](quint64 epoch,const QString &gateway,const QString &reference) {

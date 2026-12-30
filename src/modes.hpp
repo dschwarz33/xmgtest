@@ -12,8 +12,10 @@ inline constexpr std::array order{Gamer,Balanced,Saving};
 inline constexpr int maxPrograms=apps::maxRules;
 // Upper bound in bytes for profiles, curves, approvals and executable names.
 inline constexpr int maxBytes=128*1024;
-// A new layout of the persisted approvals requires an explicit migration.
-inline constexpr int schema=2;
+// Schema 2 added OASIS. Schema 3 preserves an explicit per-mode return choice.
+inline constexpr int oasisSchema=2,schema=3;
+// Sentinel distinct from all persisted mode indices. Follow the global default.
+inline constexpr int useDefault=-1;
 struct External {
     QString target,preset;
     oasis_curve::Curve curve;
@@ -36,6 +38,7 @@ struct Mode {
     bool network=false,switchWifi=false,probe=true,guard=false;
     QUuid wifi;
     std::optional<External> oasis{};
+    int after=useDefault;
     bool operator==(const Mode &) const=default;
 };
 struct Config {
@@ -53,6 +56,16 @@ struct Config {
 struct Match {
     int selected;
     QStringList hits,otherModes;
+    int returningFrom=useDefault;
+    bool waiting=false;
+};
+[[nodiscard]] int returnMode(const Config &config,int selected);
+// Owned by a single automatic session. Only complete, fresh scans advance it.
+class RuleState final {
+public:
+    [[nodiscard]] Match observe(const Config &config,const QSet<QString> &found);
+private:
+    int lastMatched_=useDefault,misses_=0;
 };
 [[nodiscard]] Match resolve(const Config &config,const QSet<QString> &found);
 [[nodiscard]] int choose(const Config &config,const QSet<QString> &found);

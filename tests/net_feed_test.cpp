@@ -47,6 +47,8 @@ Observation Passive::poll(qint64 now,bool,const QString &address) {
         o.identity="link";
         o.data["type"]="wifi";
         o.lastScanMs=42;
+        o.data["rx_Bps"]=125000;
+        o.data["strength_pct"]=73;
         o.wifiConnection="verified";
         if (!address.isEmpty()) o.referenceRoute=otherRoute?"second":"first";
     }
@@ -64,7 +66,8 @@ void Echo::start(const QString &g,const QString &r,quint64 id) {
 void Echo::tick(qint64) {assert(active());++ticks;}
 void Echo::stop(qint64) {if (std::exchange(d->running,false)) ++closes;}
 QJsonObject Echo::snapshot(qint64 time) const {
-    return {{"active",active()},{"mono_us",time},{"gateway",QJsonObject{{"last_ms",2},{"last_us",time}}}};
+    return {{"active",active()},{"mono_us",time},{"gateway",QJsonObject{{"last_ms",2},{"last_us",time},{"on_time",3},{"decided",4},
+                                                                   {"median_ms",2.5},{"mean_abs_step_ms",1.25}}}};
 }
 }
 
@@ -154,8 +157,12 @@ int main(int argc,char **argv) {
     assert(opens==2);
     Feed extra;
     quint64 claim=0;
-    waitUntil([&]{return (claim=extra.startGateway("verified"))!=0;});
+    waitUntil([&]{return extra.localLink().epoch!=0;});
     const auto link=extra.localLink();
+    assert(link.passive["rx_Bps"]==125000 && link.passive["strength_pct"]==73);
+    assert(!extra.startGateway("verified",link.epoch+1));
+    claim=extra.startGateway("verified",link.epoch);
+    assert(claim);
     assert(link.wifi && link.gateway && link.epoch && link.connection=="verified" && link.lastScanMs==42);
     assert(!extra.startGateway("verified") && !extra.startGateway("unrelated"));
     waitUntil([&]{
@@ -163,7 +170,11 @@ int main(int argc,char **argv) {
         return batch.owned && batch.running && !batch.replies.isEmpty() &&
                batch.replies.first().latencyMs==2 && batch.replies.first().bootMs>=0;
     });
+    const auto repeated=extra.takeGateway(claim);
+    assert(repeated.window.sampledMs>=0 && repeated.window.onTime==3 && repeated.window.decided==4 &&
+           repeated.window.medianMs==2.5 && repeated.window.stepMs==1.25);
     assert(extra.stop()>claim);
+    assert(extra.takeGateway(claim).window.sampledMs<0);
     waitUntil([&]{return extra.start(1,gateway,target)!=0;});
     extra.stopGateway(claim);
     assert(!extra.takeGateway(claim).owned && extra.stop());

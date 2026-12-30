@@ -69,7 +69,10 @@ public:
                                        const QList<netdiag::GatewayReply> &replies);
 private:
     Metrics metrics_;
-    qint64 began_=-1,spike_=-1,paired_=-1;
-    int peakMs_=-1;
+    struct Peak {qint64 at; int ms;};
+    qint64 began_=-1;
+    // Keep only fresh, unpaired peaks and recent scan ends for late observations.
+    QList<Peak> pending_;
+    QList<qint64> scans_;
 };
 }

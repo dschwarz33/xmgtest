@@ -26,9 +26,11 @@ private:
     // The GUI thread owns all transitions. A stop supersedes a pending start,
     // but still drains the worker and any confirmed GPU assignment.
     enum class State { Idle, Releasing, Preparing, Starting, Running };
+    class RuleButton;
     struct Tile {
-        QLabel *energy,*fans,*external,*wifi,*apps;
+        QLabel *energy,*fans,*external,*wifi,*after,*state;
         QPushButton *use,*edit;
+        RuleButton *apps;
     };
     void showEvent(QShowEvent *) override;
     void reload();
@@ -61,7 +63,8 @@ private:
     bool previewing_=false;
     QComboBox *fallback_;
     QTimer tick_;
-    int desired_=-1,previous_=-1,misses_=0;
+    modes::RuleState rules_;
+    int desired_=-1;
     quint64 generation_=0;
     qint64 nextScan_=0,lastScan_=-1,deadline_=0;
     QFuture<powermizer::Applied> preparing_;

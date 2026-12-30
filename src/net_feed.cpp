@@ -120,6 +120,7 @@ struct Feed::State {
                         link.epoch=epoch;
                         link.gateway=!latest.gateway.isEmpty();
                         link.lastScanMs=latest.lastScanMs;
+                        link.passive=latest.data;
                     }
                     gate.observe(usable?Preview{latest.gateway,epoch}:Preview{},linkBootUs,link.connection);
                     if (!gate.connectionMatches()) stop=true;
@@ -185,6 +186,9 @@ struct Feed::State {
                 }
                 if (gate.ownsGateway(id) && gate.phase()==Phase::Running) {
                     const auto lane=summary.value("gateway").toObject();
+                    gatewayBatch.window={sample_clock::millis(at+offset),lane["on_time"].toInt(-1),
+                                         lane["decided"].toInt(-1),lane["median_ms"].toDouble(-1),
+                                         lane["mean_abs_step_ms"].toDouble(-1)};
                     const auto reply=lane.value("last_us").toInteger(-1);
                     const auto latency=lane.value("last_ms").toDouble(-1);
                     if (reply>lastReplyUs && reply<=at && latency>=0) {
@@ -235,8 +239,9 @@ LocalLink Feed::localLink() const {
         now-d->linkBootUs>limits::us(limits::lifetime)) return {};
     return d->link;
 }
-quint64 Feed::startGateway(const QString &connection) {
+quint64 Feed::startGateway(const QString &connection,quint64 expectedEpoch) {
     std::lock_guard lock(d->mutex);
+    if (expectedEpoch && expectedEpoch!=d->link.epoch) return 0;
     const auto id=d->gate.reserveGateway(connection,bootUs());
     if (id) {
         d->gatewayBatch={};
@@ -248,7 +253,12 @@ quint64 Feed::startGateway(const QString &connection) {
 GatewayBatch Feed::takeGateway(quint64 id) {
     std::lock_guard lock(d->mutex);
     if (!d->gate.ownsGateway(id)) return {};
-    auto out=std::exchange(d->gatewayBatch,{});
+    // Replies are consumed once. The last aggregate survives intervening UI
+    // refreshes, but cannot outlive the ticket or its own timestamp.
+    GatewayBatch out;
+    out.replies.swap(d->gatewayBatch.replies);
+    out.dropped=std::exchange(d->gatewayBatch.dropped,false);
+    out.window=d->gatewayBatch.window;
     out.owned=true;
     out.running=d->gate.phase()==Phase::Running;
     return out;

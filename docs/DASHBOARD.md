@@ -22,9 +22,16 @@ Die CPU-Werte beziehen sich auf alle online verfügbaren logischen CPUs. Gemeins
 
 **Übersicht** bietet drei Kacheln für **Gamer**, **Ausgeglichen** und **Energiesparen**. Alle Einstellungen gelten für das lokale Benutzerkonto. **Einrichten** öffnet die Auswahl für Energie, Notebook-Lüfter, OASIS, Netzwerk und Anwendungen. Auf schmalen Bildschirmen stehen **Profile** und **Anwendungen** in zwei Reitern. **Speichern** ändert das Profil. Mit **Aktivieren** prüfst du die vorgesehenen Aktionen und gibst sie frei. **Modus beenden** gibt temporäre Anforderungen zurück.
 
-Für eine automatische Auswahl zuerst die Anwendungen in den Kacheln markieren. Die Liste zeigt zugeordnete Programme oben und ergänzt die laufenden Programme des eigenen Kontos. **Nur ausgewählte** blendet alle anderen aus. Die Zahl in Klammern gibt an, wie viele Programme markiert sind. Für ein gerade geschlossenes Spiel den genauen Dateinamen eintragen und **Hinzufügen** wählen. Eine Anwendung kann jeweils einen Modus auslösen. Wenn du sie einer anderen Kachel zuweist, wechselt die Zuordnung beim Speichern.
+**Automatisch wechseln** zeigt jede Regel in einer Zeile. So richtest du dein Spiel ein.
 
-**Ohne Treffer** legt den Standard fest. Voreingestellt ist Ausgeglichen. Bei mehreren Treffern gilt die Reihenfolge der Kacheln von links nach rechts. Die Übersicht zeigt die auslösende App an. Die App prüft die Prozessliste alle drei Sekunden. Für die Rückkehr zum Standard wartet sie einen zweiten Durchlauf ab. Steam und `PathOfExileSteam.exe` sind Beispiele im Gamer-Modus. Soll nur das Spiel zählen, entferne das Häkchen bei Steam.
+1. Klicke in der Zeile **Gamer** auf die App-Auswahl. Suche dein Spiel und klicke auf seinen Namen. Bei einem geschlossenen Spiel gib den genauen Dateinamen ein und wähle **Hinzufügen**.
+2. Prüfe mit **Nur ausgewählte**, welche Apps den Modus auslösen. Eine laufende App reicht. Soll der Modus nach dem Spiel enden, entferne den Haken bei **steam**, wenn Steam im Hintergrund weiterläuft.
+3. Wähle unter **Danach** zum Beispiel **Energiesparen** und speichere. Die Auswahl gilt für alle Apps dieser Zeile. Eine App kann nur zu einer Zeile gehören. Beim Speichern wird sie gegebenenfalls aus der bisherigen Zeile verschoben.
+4. Wähle **Regeln testen**, prüfe die Vorschau und bestätige anschließend **Automatik einschalten**.
+
+**Standard** bestimmt den Modus beim Start ohne passende App. Bisherige Profile verwenden ihn auch für die Rückkehr. Wählst du als Rückkehr einen festen Modus, bleibt er unabhängig von späteren Änderungen am Standard.
+
+Etwa alle drei Sekunden prüft die App die laufenden Programme deines Kontos. Die erste passende Zeile gewinnt. Gamer hat Vorrang vor Ausgeglichen und danach kommt Energiesparen. Läuft nach Spielende noch eine App aus einer anderen Zeile, gilt deren Regel. Erst nach zwei vollständigen Prüfungen ohne Treffer wechselt die Automatik zum Rückkehrmodus der letzten passenden Zeile. Er bleibt aktiv, bis wieder eine App passt oder du die Automatik ausschaltest.
 
 Mit **Regeln testen** siehst du bei ausgeschalteter Automatik und beendetem Modus, was jetzt passieren würde. Der Test liest einmal die laufenden Anwendungen. Er nennt die auslösende App und zeigt auch Treffer in nachrangigen Modi an. Ohne passende App erscheint der gewählte Standard. Du kannst den Test nach einer Änderung wiederholen. Er speichert nichts und schaltet kein Profil um.
 
@@ -41,7 +48,8 @@ Ein Modus startet die OASIS-Kurve nur bei passender Zuordnung, bestehender Verbi
 1. **Gamer Modus → Kühlung** zeigt die Vorschau direkt, auch wenn das Mainboard regelt. Die Drehzahlverläufe stehen darunter. Wähle eine Vorlage oder ein gespeichertes Kühlprofil und dann Lüfter 1 oder 2.
 2. Ziehe die markierten Punkte senkrecht. Mindestwerte und Nachbarpunkte begrenzen die Bewegung. Bei 85 °C bleiben beide Lüfter auf 100 %. **Rückgängig** nimmt einen ganzen Ziehvorgang zurück.
 3. Gib einen Namen ein und wähle **Kühlprofil speichern**. Das Profil steht jetzt in den drei Kacheln zur Auswahl. **Als Basis übernehmen** bleibt die getrennte Auswahl für Konsole und Anmeldefreigabe.
-4. Erst **Programm starten …** mit Bestätigung oder ein ausdrücklich freigegebener Modus mit Kühlprofil übernimmt die Lüfter. **Mainboard** fordert die Rückgabe an. Auf die Rückmeldung der Steuerung achten.
+4. Neben jedem Lüfter steht die gemessene Drehzahl in U/min. **Kurve** zeigt die Vorschau. Bei Programmsteuerung zeigt **Bestätigt** die vom Treiber zurückgemeldete Vorgabe, die etwa beim Anlaufen von der Kurve abweichen kann. Fehlende Drehzahlen oder unbestätigte Vorgaben werden getrennt angezeigt.
+5. Erst **Programm starten …** mit Bestätigung oder ein ausdrücklich freigegebener Modus mit Kühlprofil übernimmt die Lüfter. **Mainboard** fordert die Rückgabe an. Auf die Rückmeldung der Steuerung achten.
 
 ### Energie
 
@@ -59,7 +67,13 @@ Unter **Energie → XMG-Energieprofile** zeigt die Auswahl das Fedora-Profil, di
 
 **Aktuelles WLAN beibehalten** überwacht die bestehende Verbindung. Ein- und Ausschalten senden dabei keinen Profilwechsel an NetworkManager. Das gilt auch für bisherige Freigaben aus 0.25.0. Nur die ausdrückliche Auswahl eines anderen gespeicherten Profils erlaubt einen Wechsel, der die Verbindung unterbrechen kann. Die Router-Messung und die optionale Scanregel sind getrennte Einstellungen. Der Netzwerk-Reiter zeigt Latenz, WLAN-Scans, Spitzen und Ereignisse.
 
-**Router live messen** startet bei geöffnetem Reiter eine eigene Messung zum lokalen Router, auch wenn die Automatik auf ein Spiel wartet. Sobald du den Reiter verlässt oder das Spielprofil übernimmt, endet diese Messung. Beim Wiederöffnen beginnt ein neuer Zeitraum. Ein Strich bedeutet, dass noch keine verwertbare Antwort oder Scanmeldung vorliegt. Null bedeutet, dass seit Messbeginn kein entsprechendes Ereignis beobachtet wurde. „Nahe am Scanende“ zählt Latenzspitzen bis zu einer Sekunde vor oder nach einem beobachteten Scanende.
+Die Kacheln zeigen Download und Upload mit dem Spitzenwert der letzten 30 Sekunden. Bei WLAN siehst du die gemeldete Signalqualität, Frequenz und Verbindungsrate, sofern verfügbar. Diese Anzeige löst keinen Router-Test und keine WLAN-Suche aus.
+
+**Router live messen** prüft bei geöffnetem Reiter den lokalen Router. Der Verlauf zeigt die letzten 30 Sekunden. Für die letzten 60 Sekunden siehst du außerdem die pünktlichen Antworten, den Median und die mittlere Schwankung zwischen aufeinanderfolgenden Antworten. Diese Messung sagt nichts über die Laufzeit bis zum Spielserver aus.
+
+Die Vorschau speichert Ereignisse nur im Arbeitsspeicher. Wenn du den Reiter verlässt, die Verbindung wechselt oder ein Profil die Steuerung übernimmt, endet der Test. Ein neuer Test erfordert einen Klick. Bei aktivem Netzwerkprofil gelten dessen eigene Messoptionen.
+
+Ein Strich kennzeichnet fehlende Daten. Null bedeutet, dass im beobachteten Zeitraum kein entsprechendes Ereignis gemeldet wurde. **Nahe am Scanende** zählt jede Router-Spitze über 20 ms höchstens einmal, wenn sie bis zu eine Sekunde vor oder nach einem beobachteten WLAN-Scanende liegt. Der zeitliche Abstand allein belegt keine Ursache.
 
 ## Update
 

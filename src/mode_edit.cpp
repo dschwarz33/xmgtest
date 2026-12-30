@@ -1,4 +1,5 @@
 #include "mode_edit.hpp"
+#include "mode_rules.hpp"
 #include "oasis_panel.hpp"
 #include "center_art.hpp"
 #include <QDialogButtonBox>
@@ -16,7 +17,6 @@
 #include <QFutureWatcher>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -202,6 +202,25 @@ QDialog *editPower(QWidget *parent,const Config &before,const QString &preset,bo
     return f.dialog;
 }
 
+void editRule(QWidget *parent,const Config &before,int index,std::function<void()> changed) {
+    if (before.automatic || index<0 || index>=Count) return;
+    const Form f(parent,tr("Automatik für ","Automation for ")+name(index));
+    auto *picker=new RulePicker(before,index);
+    f.rows->addRow(picker);
+    f.notice->setText(tr("Eine App genügt. Die Rückkehr gilt, wenn keine andere Regel mehr passt.",
+                         "One app is enough. The return applies when no other rule matches."));
+    f.dialog->resize(540,590);
+    QObject::connect(f.save,&QPushButton::clicked,f.dialog,[=]{
+        auto next=before;
+        if (!picker->apply(next)) {
+            f.notice->setText(tr("Zu viele Anwendungen für diesen Modus.","Too many applications for this mode."));
+            return;
+        }
+        f.commit(before,next,changed);
+    });
+    f.dialog->open();
+}
+
 void editMode(QWidget *parent,const Config &before,int index,std::function<void()> changed,OasisPanel *oasis) {
     const Form f(parent,name(index)+tr(" einrichten"," settings"),true);
     const auto current=before.modes[index];
@@ -269,105 +288,10 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
     });
     profiles->setFuture(QtConcurrent::run([]{return gaming::Network::choices();}));
     toggle();
-    auto *right=f.applications;
-    auto *appHeader=new QHBoxLayout;
-    if (!f.tabs) appHeader->addWidget(center::label(tr("Anwendungen","Applications"),"heading"));
-    appHeader->addStretch();
-    auto *selected=new QCheckBox;
-    selected->setObjectName("modeSelectedOnly");
-    appHeader->addWidget(selected);
-    right->addLayout(appHeader);
-    auto *search=new QLineEdit;
-    search->setClearButtonEnabled(true);
-    search->setMaxLength(apps::maxExecutable);
-    search->addAction(center::icon(center::Icon::Search,QColor("#89bdff")),QLineEdit::LeadingPosition);
-    search->setObjectName("modeSearch");
-    search->setPlaceholderText(tr("Suchen oder Dateiname …","Search or enter filename …"));
-    auto *add=new QPushButton(tr("Hinzufügen","Add"));
-    add->setAutoDefault(false);
-    auto *row=new QHBoxLayout;
-    row->addWidget(search);
-    row->addWidget(add);
-    auto *programs=new QListWidget;
-    programs->setObjectName("modePrograms");
-    programs->setMinimumSize(320,210);
-    programs->setSpacing(3);
-    programs->setUniformItemSizes(true);
-    programs->setStyleSheet("QListWidget{border:1px solid #29313d;border-radius:8px;}"
-                            "QListWidget::item{padding:4px;} QListWidget::item:hover{background:#233e39;}");
-    programs->setSelectionMode(QAbstractItemView::NoSelection);
-    right->addLayout(row);
-    right->addWidget(programs,1);
-    auto *hint=center::label(tr("Eine laufende App genügt. Wähle Steam nur, wenn schon der offene Client zählen soll.",
-                                "One running app is enough. Select Steam only if the open client should count."),"sub");
-    hint->setWordWrap(true);
-    right->addWidget(hint);
-    const auto filter=[=]{
-        int marked=0;
-        QStringList moving;
-        for (int i=0;i<programs->count();++i) {
-            auto *item=programs->item(i);
-            const bool checked=item->checkState()==Qt::Checked;
-            marked+=int(checked);
-            if (checked && item->data(Qt::UserRole+1).isValid()) moving<<item->text();
-            item->setHidden((selected->isChecked() && !checked) ||
-                            !item->text().contains(search->text().trimmed(),Qt::CaseInsensitive));
-        }
-        selected->setText(tr("Nur ausgewählte (%1)","Selected only (%1)").arg(marked));
-        f.notice->setText(moving.isEmpty()?tr("Nach dem Speichern die Automatik in der Übersicht einschalten.",
-                                             "After saving, enable automatic switching in the overview.") :
-            tr("Wechseln aus einem anderen Modus hierher · ","Moving from another mode · ")+moving.join(", "));
-    };
-    const auto items=std::make_shared<QHash<QString,QListWidgetItem *>>();
-    const auto defaultIcon=center::icon(center::Icon::App,QColor("#89bdff"));
-    const auto append=[=](const QString &exe,bool checked) {
-        const auto key=apps::key(exe);
-        if (auto *item=items->value(key)) {
-            if (checked) item->setCheckState(Qt::Checked);
-            return;
-        }
-        const QSignalBlocker block(programs);
-        auto *item=new QListWidgetItem(QIcon::fromTheme(exe,defaultIcon),exe,programs);
-        item->setToolTip(exe.toHtmlEscaped());
-        for (const auto other:order) {
-            if (other==index) continue;
-            for (const auto &existing:before.modes[other].programs) {
-                if (apps::key(existing)!=key) continue;
-                item->setData(Qt::UserRole+1,name(other));
-                item->setToolTip(exe.toHtmlEscaped()+" · "+tr("Zugeordnet zu ","Assigned to ")+name(other));
-                item->setForeground(QColor("#ffb573"));
-            }
-        }
-        items->insert(key,item);
-        item->setCheckState(checked?Qt::Checked:Qt::Unchecked);
-    };
-    for (const auto &exe:current.programs) append(exe,true);
-    for (const auto other:order) if (other!=index)
-        for (const auto &exe:before.modes[other].programs) append(exe,false);
-    append("steam",false);
-    append("PathOfExileSteam.exe",false);
-    filter();
-    QObject::connect(selected,&QCheckBox::toggled,f.dialog,filter);
-    QObject::connect(programs,&QListWidget::itemChanged,f.dialog,filter);
-    auto *processes=new QFutureWatcher<apps::Scan>(f.dialog);
-    QObject::connect(processes,&QFutureWatcherBase::finished,f.dialog,[=]{
-        auto names=processes->result().found.values();
-        names.sort(Qt::CaseInsensitive);
-        for (const auto &exe:names) append(exe,false);
-        filter();
-    });
-    processes->setFuture(QtConcurrent::run(apps::running));
-    QObject::connect(search,&QLineEdit::textChanged,f.dialog,filter);
-    QObject::connect(add,&QPushButton::clicked,f.dialog,[=]{
-        const auto exe=search->text().trimmed();
-        if (!apps::validExecutable(exe)) {
-            f.notice->setText(tr("Nur den Dateinamen ohne Pfad eingeben.","Enter a filename without its path."));
-            return;
-        }
-        append(exe,true);
-        search->clear();
-    });
-    QObject::connect(search,&QLineEdit::returnPressed,add,&QPushButton::click);
+    auto *picker=new RulePicker(before,index);
+    f.applications->addWidget(picker);
+    f.notice->setText(tr("Eine App genügt. Wähle Steam nur, wenn der offene Client zählen soll.",
+                         "One app is enough. Select Steam only if the open client should count."));
     QObject::connect(f.save,&QPushButton::clicked,f.dialog,[=]{
         auto next=before;
         auto &m=next.modes[index];
@@ -390,22 +314,9 @@ void editMode(QWidget *parent,const Config &before,int index,std::function<void(
         m.wifi=m.switchWifi ? wifi->currentData().toUuid() : QUuid{};
         m.probe=probe->isChecked();
         m.guard=guard->isChecked();
-        m.programs.clear();
-        for (int i=0;i<programs->count();++i) {
-            const auto item=programs->item(i);
-            if (item->checkState()==Qt::Checked) m.programs.append(item->text());
-        }
-        if (m.programs.size()>maxPrograms) {
+        if (!picker->apply(next)) {
             f.notice->setText(tr("Zu viele Anwendungen für diesen Modus.","Too many applications for this mode."));
             return;
-        }
-        // Move applications atomically, never leave two competing rules.
-        for (int other=0;other<Count;++other) {
-            if (other==index) continue;
-            for (const auto &exe:m.programs) {
-                auto &entries=next.modes[other].programs;
-                entries.removeIf([&](const QString &v){return apps::key(v)==apps::key(exe);});
-            }
         }
         f.commit(before,next,changed);
     });

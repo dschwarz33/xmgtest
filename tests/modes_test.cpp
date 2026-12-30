@@ -36,6 +36,37 @@ int main(int argc,char **argv) {
     assert(wanted(c).size()==4);
     assert(save(base,c) && load()==c);
     assert(!save(base,base));
+    auto rules=c;
+    rules.modes[Gamer].after=Saving;
+    rules.modes[Saving].after=Balanced;
+    assert(save(c,rules) && load()==rules);
+    RuleState state;
+    assert(state.observe(rules,{}).selected==Balanced);
+    auto step=state.observe(rules,{"steam","music"});
+    assert(!step.waiting && step.selected==Gamer);
+    assert(state.observe(rules,{}).waiting);
+    assert(!state.observe(rules,{"steam"}).waiting);
+    assert(state.observe(rules,{}).waiting);
+    step=state.observe(rules,{});
+    assert(!step.waiting && step.selected==Saving && step.returningFrom==Gamer);
+    assert(state.observe(rules,{}).selected==Saving);
+    // A lower-priority app that is still running supersedes a return rule.
+    assert(state.observe(rules,{"steam","music"}).selected==Gamer);
+    step=state.observe(rules,{"music"});
+    assert(!step.waiting && step.selected==Balanced && step.returningFrom==useDefault);
+    assert(state.observe(rules,{"render"}).selected==Saving);
+    assert(state.observe(rules,{}).waiting);
+    assert(state.observe(rules,{}).selected==Balanced);
+    assert(RuleState{}.observe(rules,{}).selected==Balanced);
+    for (int invalid:{-2,int(Gamer),int(Count)}) {
+        auto wrong=rules;
+        wrong.modes[Gamer].after=invalid;
+        assert(!valid(wrong) && !save(rules,wrong));
+    }
+    auto empty=rules;
+    empty.modes[Gamer].programs.clear();
+    assert(!valid(empty) && !save(rules,empty));
+    assert(save(rules,c) && load()==c);
     auto bad=c;
     bad.modes[Gamer].oasis->target="saved";
     assert(!valid(bad));
@@ -69,6 +100,7 @@ int main(int argc,char **argv) {
     assert(file.open(QIODevice::ReadOnly));
     auto legacy=QJsonDocument::fromJson(file.readAll()).object();
     file.close();
+    assert(legacy["schema"]==oasisSchema);
     legacy["schema"]=1;
     QJsonArray oldModes;
     for (const auto &value:legacy["modes"].toArray()) {

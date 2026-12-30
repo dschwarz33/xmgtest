@@ -95,6 +95,21 @@ void counters() {
     e=t.observe(13000,102900,12900,{{13001,80},{12980,-1},{12990,std::numeric_limits<double>::quiet_NaN()}});
     assert(e.size()==1 && e.first().event==Event::Scan);
     assert(t.observe(19000,108900,-1,{{13000,84}}).isEmpty() && !t.metrics().scanKnown);
+    // Both replies may predate the next NetworkManager observation.
+    t.reset(20000,19990);
+    (void)t.observe(21500,60000,19990,{{20500,35},{21500,55}});
+    e=t.observe(21900,60400,21000,{});
+    assert(t.metrics().spikes==2 && t.metrics().nearby==2 && t.metrics().scans==1);
+    assert(e.size()==3 && e[1].event==Event::Overlap && e[1].valueMs==35 &&
+           e[2].event==Event::Overlap && e[2].valueMs==55);
+    // A second nearby scan cannot pair the same reply a second time.
+    (void)t.observe(22100,60600,22000,{{21500,55}});
+    assert(t.metrics().nearby==2);
+    // Conversely, an older scan may be the only match for a delayed reply.
+    t.reset(22000,-1);
+    (void)t.observe(22400,61000,22300,{});
+    (void)t.observe(23900,62500,23800,{{22500,31}});
+    assert(t.metrics().scans==2 && t.metrics().nearby==1);
     t.reset(24000,-1);
     assert(t.observe(24001,109000,23999,{{23995,60}}).isEmpty());
     assert(t.metrics().nearby==0 && t.metrics().lastReplyMs<0);

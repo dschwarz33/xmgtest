@@ -15,9 +15,14 @@
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QLineEdit>
+#include <QProcess>
+#include <QFile>
+#include <cstdio>
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QKeyEvent>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QTemporaryDir>
@@ -31,7 +36,7 @@ struct Feed::State {};
 Feed::Feed()=default;
 Feed::~Feed()=default;
 LocalLink Feed::localLink() const {return {};}
-quint64 Feed::startGateway(const QString &) {std::abort();}
+quint64 Feed::startGateway(const QString &,quint64) {std::abort();}
 GatewayBatch Feed::takeGateway(quint64) {std::abort();}
 void Feed::stopGateway(quint64) {std::abort();}
 }
@@ -74,6 +79,10 @@ QPushButton *save(QWidget *widget) {
 }
 int main(int argc,char **argv) {
     using namespace ktc;
+    // A real, uniquely named child allows the process scanner to observe
+    // startup and exit without depending on unrelated desktop applications.
+    if (argc==2 && QString::fromLocal8Bit(argv[1])=="--wait-for-input")
+        return std::getchar()==EOF?0:1;
     QTemporaryDir root;
     assert(root.isValid());
     for (const auto *key:{"HOME","XDG_CONFIG_HOME","XDG_STATE_HOME","XDG_RUNTIME_DIR"})
@@ -216,6 +225,92 @@ int main(int argc,char **argv) {
     automatic->click();
     waitFor([&]{return !panel.reserved();});
     assert(!energy.ruleActive() && !modes::load()->automatic);
+    // The standalone rule sheet must not rebind any hardware settings.
+    auto before=modes::load().value();
+    auto setup=before;
+    setup.modes[modes::Gamer].oasis.reset();
+    setup.modes[modes::Saving].power="Work";
+    assert(modes::save(before,setup));
+    panel.hide();
+    panel.show();
+    const auto exe="Game-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto path=root.filePath(exe);
+    assert(QFile::copy(QCoreApplication::applicationFilePath(),path));
+    auto *editRule=panel.findChild<QPushButton *>("editRule2");
+    editRule->click();
+    auto *sheet=QApplication::activeModalWidget();
+    assert(sheet && !sheet->findChild<QComboBox *>("modeWifi"));
+    auto *after=sheet->findChild<QComboBox *>("modeAfter");
+    assert(after && after->findData(modes::Gamer)<0);
+    after->setCurrentIndex(after->findData(modes::Saving));
+    auto *steam=sheet->findChild<QListWidget *>("modePrograms")->findItems("steam",Qt::MatchExactly).first();
+    QCoreApplication::processEvents();
+    auto *programs=sheet->findChild<QListWidget *>("modePrograms");
+    const auto position=programs->visualItemRect(steam).center();
+    auto *view=programs->viewport();
+    assert(view->rect().contains(position));
+    for (auto event:{QEvent::MouseButtonPress,QEvent::MouseButtonRelease}) {
+        QMouseEvent click(event,position,view->mapToGlobal(position),Qt::LeftButton,
+                          event==QEvent::MouseButtonPress?Qt::LeftButton:Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(view,&click);
+    }
+    assert(steam->checkState()==Qt::Checked);
+    assert(sheet->findChild<QLabel *>("ruleSentence")->text().contains("nach Spielende"));
+    sheet->close();
+    assert(modes::load()==setup);
+    editRule->click();
+    sheet=QApplication::activeModalWidget();
+    auto *list=sheet->findChild<QListWidget *>("modePrograms");
+    list->findItems("mode_panel_test",Qt::MatchExactly).first()->setCheckState(Qt::Unchecked);
+    auto *search=sheet->findChild<QLineEdit *>("modeSearch");
+    search->setText(exe);
+    QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+    QApplication::sendEvent(search,&enter);
+    assert(sheet==QApplication::activeModalWidget() && modes::load()==setup);
+    assert(list->findItems(exe,Qt::MatchExactly).first()->checkState()==Qt::Checked);
+    after=sheet->findChild<QComboBox *>("modeAfter");
+    assert(after->isEnabled());
+    after->setCurrentIndex(after->findData(modes::Saving));
+    assert(sheet->findChild<QLabel *>("ruleSentence")->text().contains("Energiesparen"));
+    save(sheet)->click();
+    setup.modes[modes::Gamer].after=modes::Saving;
+    setup.modes[modes::Gamer].programs={exe};
+    assert(modes::load()==setup && panel.findChild<QLabel *>("ruleAfter2")->text()=="Energiesparen");
+    panel.resize(680,900);
+    QCoreApplication::processEvents();
+    assert(editRule->accessibleName().contains(exe) && editRule->text().contains(QChar(0x2026)));
+    panel.resize(1600,900);
+    QCoreApplication::processEvents();
+    assert(editRule->text()==exe);
+    answer(automatic,QMessageBox::Yes);
+    waitFor([&]{return panel.activeName()=="Ausgeglichen";});
+    assert(!editRule->isEnabled());
+    QProcess child;
+    child.start(path,{"--wait-for-input"});
+    assert(child.waitForStarted());
+    waitFor([&]{return panel.activeName()=="Gamer";});
+    assert(trigger->text().contains(exe) && trigger->text().contains("Energiesparen"));
+    child.closeWriteChannel();
+    assert(child.waitForFinished() && child.exitCode()==0);
+    waitFor([&]{return trigger->text().contains("Nächste Prüfung");});
+    assert(panel.activeName()=="Gamer");
+    waitFor([&]{return panel.activeName()=="Energiesparen";});
+    assert(panel.automatic() && trigger->text().contains("Nach Gamer"));
+    automatic->click();
+    waitFor([&]{return !panel.reserved();});
+    assert(!energy.ruleActive() && modes::load()==setup);
+    // Moving the last application also clears the former rule's return
+    // target. Nothing on disk changes until the new selection is saved.
+    panel.findChild<QPushButton *>("editRule0")->click();
+    sheet=QApplication::activeModalWidget();
+    auto *target=sheet->findChild<QListWidget *>("modePrograms");
+    target->findItems(exe,Qt::MatchExactly).first()->setCheckState(Qt::Checked);
+    assert(modes::load()==setup);
+    save(sheet)->click();
+    setup.modes[modes::Gamer].programs.clear();
+    setup.modes[modes::Gamer].after=modes::useDefault;
+    setup.modes[modes::Balanced].programs={exe};
+    assert(modes::load()==setup);
     panel.shutdown();
     assert(panel.finish(true));
     energy.shutdown();

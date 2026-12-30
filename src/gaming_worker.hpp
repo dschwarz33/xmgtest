@@ -21,6 +21,7 @@ struct Status {
     bool logError=false,finished=false,uncertain=false;
     qint64 updatedMs=-1;
     Metrics metrics;
+    netdiag::GatewayWindow window;
     QList<Entry> events;
 };
 

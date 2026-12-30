@@ -32,6 +32,7 @@ QByteArray glyph(Icon i) {
     case Icon::Programs:return "M3 4h18v16H3Z M7 15v-3m5 3V8m5 7v-5";
     case Icon::Search:return "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6";
     case Icon::Download:return "M12 3v12M7 10l5 5 5-5M4 16v4h16v-4";
+    case Icon::Upload:return "M12 15V3M7 8l5-5 5 5M4 16v4h16v-4";
     case Icon::Laptop:return "M4 17V5h16v12M2 17h20l-1 2H3Z";
     case Icon::Power:return "M14 2 4 14h7l-1 8 10-12h-7Z";
     case Icon::Fan:return "M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M10 10Q5 1 13 2q6 1 0 8M14 11Q24 10 20 17q-4 5-7-3M11 14Q6 24 3 16q-2-6 7-4";

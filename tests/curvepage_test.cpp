@@ -4,6 +4,7 @@
 #include <QDir>
 #include "monitor_shutdown.hpp"
 #include "quality.hpp"
+#include "telemetry.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -334,6 +335,61 @@ void checkApplicationProfile() {
     page.curveConfirmed(owner,0,4);
     assert(ended==4 && calls==2 && !page.transitioning() && page.currentOwner()==owner);
 }
+void checkLiveFanFeedback() {
+    ktc::CurvePage page;
+    QObject::connect(&page,&ktc::CurvePage::requested,[]{assert(false);});
+    page.show();
+    const auto fan=[&](int i){return page.findChild<QLabel *>(QString("curveFan%1Feedback").arg(i))->text();};
+    auto data=live;
+    page.setBackend(true,false,"",true,true);
+    page.sample(recent(data));
+    assert(fan(1).contains("4000 U/min") && fan(1).contains("Kurve"));
+    page.setBackend(false,true,"",false,true);
+    assert(fan(1).contains("unbestätigt") && !fan(1).contains("Kurve"));
+    data["fan_mode"]="program";
+    data["fan_errno"]=0;
+    data["fan_request1_pct"]=67;
+    data["fan_readback1_pct"]=100;
+    data["fan_readback2_pct"]=92;
+    page.sample(recent(data));
+    assert(fan(1).contains("Bestätigt 100 %") && !fan(1).contains("67 %") && fan(1).contains("4000 U/min"));
+    assert(fan(2).contains("Bestätigt 92 %") && fan(2).contains("3900 U/min"));
+    data["fans"]=QJsonObject{{"ktc_xmg fan2",3888}};
+    data.remove("fan_readback2_pct");
+    page.sample(recent(data));
+    assert(fan(1).contains("Drehzahl fehlt") && fan(1).contains("100 %"));
+    assert(fan(2).contains("3888 U/min") && fan(2).contains("unbestätigt"));
+    data["fan_errno"]=1;
+    page.sample(recent(data));
+    assert(!fan(1).contains("100 %"));
+    data["fan_errno"]=0;
+    // Real telemetry has per-field quality. An invalid channel must never hide
+    // the other channel or a valid zero, nor leave an older reading visible.
+    auto row=recent(data);
+    row["schema"]=ktc::telemetrySchema;
+    row["fans"]=QJsonObject{{"ktc_xmg fan1",4000},{"ktc_xmg fan2",0}};
+    row["fan_readback2_pct"]=92;
+    QJsonObject quality;
+    for (const QString key:{"fans.ktc_xmg fan1","fans.ktc_xmg fan2","fan_mode","fan_errno",
+                            "fan_readback1_pct","fan_readback2_pct"}) {
+        const bool stale=key=="fans.ktc_xmg fan1" || key=="fan_readback2_pct";
+        quality[key]=QJsonObject{{"unit",ktc::expectedUnit(key)},{"source","test"},
+                                 {"mono_us",row["mono_us"]},{"age_ms",0},{"state",stale?"stale":"valid"}};
+    }
+    row["quality"]=quality;
+    page.sample(row);
+    assert(fan(1).contains("veraltet") && !fan(1).contains("4000") && fan(1).contains("100 %"));
+    assert(fan(2).contains("0 U/min") && fan(2).contains("unbestätigt") && !fan(2).contains("92 %"));
+    row["quality"]=QJsonObject{{"fans.ktc_xmg fan1",QJsonObject{{"state","error"}}}};
+    page.sample(row);
+    assert(fan(1).contains("ungültig") && !fan(1).contains("U/min"));
+    data["fan_mode"]="mainboard";
+    page.sample(recent(data));
+    assert(fan(1).contains("unbestätigt"));
+    page.setBackend(true,false,"",true,true);
+    assert(!fan(1).contains("Bestätigt") && fan(1).contains("Kurve"));
+}
+
 void checkOwnershipExpiry() {
     using ktc::detail::MonitorGate;
     ktc::CurvePage page;
@@ -488,6 +544,7 @@ int main(int argc,char **argv) {
     qputenv("HOME",sandbox.path().toLocal8Bit());
     qputenv("XDG_RUNTIME_DIR",sandbox.path().toLocal8Bit());
     QApplication app(argc,argv);
+    checkLiveFanFeedback();
     checkAutosave(sandbox);
     checkConsentOnSave(sandbox);
     qputenv("XDG_SESSION_ID","test1");

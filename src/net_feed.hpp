@@ -16,11 +16,19 @@ struct GatewayReply {
     qint64 bootMs = -1;
     double latencyMs = -1;
 };
+// Anonymous diagnostics for this ticket only. Counts exclude attempts that
+// are pending, cancelled, locally rejected or impossible to classify.
+struct GatewayWindow {
+    qint64 sampledMs=-1; // CLOCK_BOOTTIME, negative before the first publication.
+    int onTime=-1,decided=-1;
+    double medianMs=-1,stepMs=-1;
+};
 struct GatewayBatch {
     bool owned = false;
     bool running = false;
     bool dropped = false;
     QList<GatewayReply> replies;
+    GatewayWindow window{};
 };
 // Fresh, private metadata for the visible network page. No probe or scan is
 // started by the getter. A changed route invalidates the previous ticket.
@@ -29,6 +37,8 @@ struct LocalLink {
     quint64 epoch=0;
     bool wifi=false,gateway=false;
     qint64 lastScanMs=-1;
+    // Already anonymized counters and radio information from this same poll.
+    QJsonObject passive{};
 };
 class Feed final {
 public:
@@ -40,7 +50,9 @@ public:
     // A gaming client can reserve an idle local probe, never take over an
     // existing test. A manual stop supersedes its ticket permanently.
     [[nodiscard]] LocalLink localLink() const;
-    [[nodiscard]] quint64 startGateway(const QString &connection);
+    // A one-shot preview pins the exact observed route. An approved profile
+    // follows the route on its confirmed connection at activation time.
+    [[nodiscard]] quint64 startGateway(const QString &connection,quint64 expectedEpoch=0);
     [[nodiscard]] GatewayBatch takeGateway(quint64 ticket);
     void stopGateway(quint64 ticket);
     void shutdown();

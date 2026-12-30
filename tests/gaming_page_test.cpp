@@ -29,16 +29,24 @@ namespace ktc::netdiag {
 struct Feed::State {};
 Feed::Feed()=default;
 Feed::~Feed()=default;
-bool monitoring=false;
-LocalLink Feed::localLink() const {return {"local",1,true,true,0};}
-quint64 Feed::startGateway(const QString &name) {
+bool monitoring=false,refuse=false;
+int starts=0;
+double latency=6.5;
+LocalLink link{"local",1,true,true,0,{{"mono_us",500000},{"type","wifi"},{"strength_pct",82},
+                                {"rx_Bps",1200000},{"tx_Bps",0},{"frequency_mhz",5240}}};
+LocalLink Feed::localLink() const {return link;}
+quint64 Feed::startGateway(const QString &name,quint64 epoch) {
+    assert(epoch==link.epoch);
+    ++starts;
+    if (refuse) return 0;
     assert(!monitoring && name=="local");
     monitoring=true;
     return 17;
 }
 GatewayBatch Feed::takeGateway(quint64 id) {
     assert(id==17 && monitoring);
-    return {true,true,false,{{sample_clock::bootMs(),6.5}}};
+    const auto now=sample_clock::bootMs();
+    return {true,true,false,{{now,latency}},{now,5,6,6.0,1.3}};
 }
 void Feed::stopGateway(quint64 id) {assert(id==17 && monitoring);monitoring=false;}
 }
@@ -103,6 +111,7 @@ int main(int argc,char **argv) {
     for (const auto *name:{"HOME","XDG_CONFIG_HOME","XDG_STATE_HOME"})
         assert(qputenv(name,tmp.path().toUtf8()));
     QApplication app(argc,argv);
+    QLocale::setDefault(QLocale::c());
     auto feed=std::make_shared<ktc::netdiag::Feed>();
     QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"KeyTempControl","desktop");
     assert(prefs.fileName().startsWith(tmp.path()+"/") && Log::path().startsWith(tmp.path()+"/"));
@@ -110,15 +119,52 @@ int main(int argc,char **argv) {
         Page page(feed);
         page.show();
         auto *measure=control<QCheckBox>(page,"liveRouter");
+        using namespace ktc::netdiag;
+        const auto text=[&](const char *id){return control<QLabel>(page,id)->text();};
         assert(measure->isVisible() && !measure->isChecked());
+        assert(text("radioDetails").contains("82 %") && text("networkDownload")=="1.2 MB/s" &&
+               text("networkUpload")=="0.0 B/s" && text("routerLatency")=="—");
+        assert(text("networkScans")=="0" && text("networkNearby")=="—" && !starts);
+        bool diagnostics=false,overview=false;
+        page.openDiagnostics=[&]{diagnostics=true;};
+        page.openModes=[&]{overview=true;};
+        control<QPushButton>(page,"openNetworkDiagnostics")->click();
+        control<QPushButton>(page,"openNetworkModes")->click();
+        assert(diagnostics && overview && !starts);
         measure->click();
         waitFor([&]{
             for (auto *l:page.findChildren<QLabel *>()) if (l->text()=="6.5 ms") return true;
             return false;
         });
-        assert(ktc::netdiag::monitoring && !reads);
+        assert(monitoring && !reads && starts==1);
+        assert(text("routerReplies")=="5 von 6" && text("routerQuality").contains("1.3 ms"));
+        latency=42;
+        waitFor([&]{return text("networkSpikes")=="1";});
+        auto *events=control<QTableWidget>(page,"gamingEvents");
+        assert(events->rowCount()>0 && !QFile::exists(Log::path()));
+        ++link.epoch;
+        link.passive={{"mono_us",1900000},{"type","wifi"}};
+        waitFor([&]{return !monitoring;});
+        assert(!measure->isChecked() && text("networkDownload")=="—" && text("routerLatency")=="—");
+        assert(events->rowCount()==0 && starts==1);
+        refuse=true;
+        measure->click();
+        assert(starts==2 && !monitoring && !measure->isChecked());
+        refuse=false;
+        assert(page.reserveModes());
+        // A reserved mode with no network worker must still allow an
+        // explicit tab test. Handback must disarm it and leave WLAN alone.
+        assert(measure->isVisible() && !measure->isChecked() && starts==2);
+        measure->click();
+        assert(starts==3 && monitoring);
+        page.releaseModes();
+        assert(!monitoring && starts==3 && text("networkScans")=="0" && !measure->isChecked());
+        measure->click();
+        assert(starts==4 && monitoring);
         page.hide();
-        assert(!ktc::netdiag::monitoring && !reads && page.settled());
+        assert(!monitoring && !reads && page.settled() && !measure->isChecked());
+        page.show();
+        assert(!monitoring && starts==4 && !QFile::exists(Log::path()));
     }
     prefs.setValue(key,QByteArray(R"({"enabled":true,"game":"bad","probe":0,"guard":false})"));
     prefs.sync();

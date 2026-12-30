@@ -30,7 +30,7 @@ bool readPoints(const QJsonArray &values,oasis_curve::Points &out) {
     for (size_t i=0;i<out.size();++i) out[i]=values.at(qsizetype(i)).toInt(-1);
     return true;
 }
-QByteArray encode(const Config &c,bool legacy=false) {
+QByteArray encode(const Config &c,int revision) {
     QJsonObject powers,curves;
     QJsonArray modes;
     for (auto i=c.powers.cbegin();i!=c.powers.cend();++i)
@@ -40,14 +40,15 @@ QByteArray encode(const Config &c,bool legacy=false) {
         QJsonObject item{{"energy",m.power},{"cooling",m.fan},{"programs",QJsonArray::fromStringList(m.programs)},
             {"network",m.network},{"switch",m.switchWifi},{"wifi",m.wifi.toString(QUuid::WithoutBraces)},
             {"probe",m.probe},{"guard",m.guard}};
-        if (!legacy) {
+        if (revision>=schema) item["after"]=m.after;
+        if (revision>=oasisSchema) {
             item["oasis"]=QJsonValue::Null;
             if (m.oasis) item["oasis"]=QJsonObject{{"target",m.oasis->target},{"preset",m.oasis->preset},
                 {"fan",points(m.oasis->curve.fan)},{"pump",points(m.oasis->curve.pump)}};
         }
         modes.append(item);
     }
-    return QJsonDocument(QJsonObject{{"schema",legacy?1:schema},{"powers",powers},{"curves",curves},{"modes",modes},
+    return QJsonDocument(QJsonObject{{"schema",revision},{"powers",powers},{"curves",curves},{"modes",modes},
         {"fallback",c.fallback},{"automatic",c.automatic}}).toJson(QJsonDocument::Compact);
 }
 }
@@ -108,6 +109,25 @@ Match resolve(const Config &c,const QSet<QString> &found) {
     }
     return result;
 }
+int returnMode(const Config &c,int selected) {
+    const auto after=c.modes[selected].after;
+    return after==useDefault?c.fallback:after;
+}
+Match RuleState::observe(const Config &c,const QSet<QString> &found) {
+    auto result=resolve(c,found);
+    if (!result.hits.isEmpty()) {
+        lastMatched_=result.selected;
+        misses_=0;
+    } else if (lastMatched_!=useDefault) {
+        // Only a real match arms a return. Keep that target until another
+        // rule matches, even if the return profile has a rule of its own.
+        result.returningFrom=lastMatched_;
+        result.selected=returnMode(c,lastMatched_);
+        if (misses_<apps::missesToRelease) ++misses_;
+        result.waiting=result.selected!=lastMatched_ && misses_<apps::missesToRelease;
+    }
+    return result;
+}
 int choose(const Config &c,const QSet<QString> &found) {return resolve(c,found).selected;}
 bool valid(const Config &c) {
     if (c.fallback<0 || c.fallback>=Count || c.powers.size()>apps::maxRules ||
@@ -121,7 +141,10 @@ bool valid(const Config &c) {
     for (auto i=c.curves.cbegin();i!=c.curves.cend();++i)
         if (!validName(i.key()) || !curve::valid(i.value())) return false;
     QSet<QString> assigned;
-    for (const auto &m:c.modes) {
+    for (int i=0;i<Count;++i) {
+        const auto &m=c.modes[i];
+        if (m.after<useDefault || m.after>=Count || m.after==i ||
+            (m.programs.isEmpty() && m.after!=useDefault)) return false;
         if (!c.powers.contains(m.power) || (!m.fan.isEmpty() && !c.curves.contains(m.fan)) ||
             m.programs.size()>maxPrograms || (m.switchWifi && !m.network) || m.switchWifi==m.wifi.isNull()) return false;
         if (m.oasis) {
@@ -155,8 +178,9 @@ std::optional<Config> load() {
     if (bytes.size()>maxBytes || bytes.size()!=state.st_size || f.error()!=QFileDevice::NoError) return {};
     const auto json=QJsonDocument::fromJson(bytes).object();
     const auto modes=json["modes"].toArray();
-    const bool legacy=json["schema"]==1;
-    if (modes.size()!=Count || (!legacy && json["schema"]!=schema)) return {};
+    const auto revision=json["schema"].toInt(-1);
+    const bool legacy=revision==1;
+    if (modes.size()!=Count || revision<1 || revision>schema) return {};
     Config c;
     c.fallback=json["fallback"].toInt(-1);
     c.automatic=json["automatic"].toBool();
@@ -175,6 +199,7 @@ std::optional<Config> load() {
         c.modes[i]={m["energy"].toString(),m["cooling"].toString(),m["programs"].toVariant().toStringList(),
                     m["network"].toBool(),m["switch"].toBool(),m["probe"].toBool(),m["guard"].toBool(),
                     QUuid(m["wifi"].toString())};
+        if (revision>=schema) c.modes[i].after=m["after"].toInt(useDefault);
         if (!legacy && !m["oasis"].isNull()) {
             const auto o=m["oasis"].toObject();
             External entry{o["target"].toString(),o["preset"].toString(),{}};
@@ -185,7 +210,7 @@ std::optional<Config> load() {
     }
     // Require an exact schema including booleans. Missing or coerced fields
     // must not turn a broken file into permission to operate hardware.
-    if (!valid(c) || QJsonDocument::fromJson(encode(c,legacy)).object()!=json) return {};
+    if (!valid(c) || QJsonDocument::fromJson(encode(c,revision)).object()!=json) return {};
     if (legacy) {
         // The middle disk slot used to default to Performance. Do not silently
         // approve a new power profile or tie breaker for an existing rule.
@@ -202,7 +227,10 @@ bool save(const Config &before,const Config &next) {
     if (file.isEmpty() || !valid(next)) return false;
     QLockFile lock(file+".lock");
     if (!lock.tryLock(0) || load()!=before) return false;
-    const auto data=encode(next);
+    // Retain the previous on-disk format until a return rule is actually used.
+    const bool explicitReturn=std::any_of(next.modes.cbegin(),next.modes.cend(),
+                                          [](const Mode &m){return m.after!=useDefault;});
+    const auto data=encode(next,explicitReturn?schema:oasisSchema);
     QSaveFile out(file);
     return data.size()<=maxBytes && out.open(QIODevice::WriteOnly) &&
         out.setPermissions(QFile::ReadOwner|QFile::WriteOwner) && out.write(data)==data.size() &&

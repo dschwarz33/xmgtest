@@ -1,4 +1,6 @@
 #include "gaming_session.hpp"
+#include "net_limits.h"
+#include <algorithm>
 #include <cmath>
 #include <utility>
 #include <limits>
@@ -94,12 +96,19 @@ QList<Entry> Timeline::observe(qint64 now,qint64 utc,qint64 scan,
     if (began_<0 || now<began_ || utc<0) return entries;
     auto &m=metrics_;
     const auto fresh=[&](qint64 t){return t>=began_ && t<=now && now-t<=limits::fresh.count();};
-    const auto pair=[&] {
-        if (!m.scans || !fresh(m.lastScanMs) || !fresh(spike_) || spike_<=paired_ ||
-            std::abs(m.lastScanMs-spike_)>limits::nearby.count()) return;
+    // Either source can deliver a batch after the other. Pair each peak
+    // at most once, even when two scan ends are within its time window.
+    while (!scans_.isEmpty() && !fresh(scans_.first())) scans_.removeFirst();
+    while (!pending_.isEmpty() && !fresh(pending_.first().at)) pending_.removeFirst();
+    const auto nearby=[](qint64 a,qint64 b){return std::abs(a-b)<=limits::nearby.count();};
+    const auto pair=[&](Peak peak,qint64 end) {
         ++m.nearby;
-        paired_=spike_;
-        entries.append({Level::Warning,Event::Overlap,utc-(now-std::max(spike_,m.lastScanMs)),peakMs_});
+        entries.append({Level::Warning,Event::Overlap,utc-(now-std::max(peak.at,end)),peak.ms});
+    };
+    const auto retain=[](auto &list,auto value) {
+        // The producer can deliver at most one queue of unconsumed replies.
+        if (std::size_t(list.size())>=netdiag::limits::queueSize) list.removeFirst();
+        list.append(value);
     };
     m.scanKnown=scan>=0 && scan<=now && scan>=m.lastScanMs;
     if (m.scanKnown && scan>m.lastScanMs) {
@@ -107,7 +116,12 @@ QList<Entry> Timeline::observe(qint64 now,qint64 utc,qint64 scan,
         if (fresh(scan)) {
             ++m.scans;
             entries.append({Level::Info,Event::Scan,utc-(now-scan)});
-            pair();
+            retain(scans_,scan);
+            pending_.removeIf([&](Peak peak){
+                if (!nearby(peak.at,scan)) return false;
+                pair(peak,scan);
+                return true;
+            });
         }
     }
     for (const auto &reply:replies) {
@@ -118,10 +132,11 @@ QList<Entry> Timeline::observe(qint64 now,qint64 utc,qint64 scan,
         m.latencyMs=reply.latencyMs;
         if (m.latencyMs>limits::spikeMs) {
             ++m.spikes;
-            spike_=reply.bootMs;
-            peakMs_=int(std::lround(m.latencyMs));
-            entries.append({Level::Warning,Event::Spike,utc-(now-spike_),peakMs_});
-            pair();
+            const Peak peak{reply.bootMs,int(std::lround(m.latencyMs))};
+            entries.append({Level::Warning,Event::Spike,utc-(now-peak.at),peak.ms});
+            const auto match=std::find_if(scans_.cbegin(),scans_.cend(),[&](qint64 end){return nearby(peak.at,end);});
+            if (match==scans_.cend()) retain(pending_,peak);
+            else pair(peak,*match);
         }
     }
     return entries;

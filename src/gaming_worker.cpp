@@ -57,6 +57,7 @@ public:
         guard.release();
         if (ticket) feed.stopGateway(std::exchange(ticket,0));
         view.probing=false;
+        view.window={};
         if (std::exchange(view.guardReady,false)) note(Event::GuardReleased);
         guardReported=false;
     }
@@ -89,6 +90,7 @@ public:
                 }
                 if (batch.dropped) note(Event::Stale);
                 view.probing=batch.running;
+                view.window=batch.window;
             }
         }
         // Read boottime after draining so an overlapping publication cannot

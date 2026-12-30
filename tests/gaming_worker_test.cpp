@@ -158,7 +158,8 @@ namespace ktc::netdiag {
 struct Feed::State {};
 Feed::Feed()=default;
 Feed::~Feed()=default;
-quint64 Feed::startGateway(const QString &identity) {
+quint64 Feed::startGateway(const QString &identity,quint64 epoch) {
+    assert(!epoch);
     assert(identity==owner+gamingPath && !current->probe.exchange(true));
     ++current->probeStarts;
     return ticket;

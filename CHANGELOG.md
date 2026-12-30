@@ -1,5 +1,11 @@
 # Versionsverlauf
 
+## 0.29.0
+
+- **Gamer Modus → Übersicht** zeigt für jede Regel die Apps, den aktiven Modus und die Rückkehr nach dem Beenden. Wähle zum Beispiel Gamer für dein Spiel und danach Energiesparen. Mit **Regeln testen** siehst du die Wirkung vor dem Einschalten.
+- **Kühlung** trennt die gemessene Drehzahl vom Kurvenwert. Bei Programmsteuerung zeigt jeder Lüfter die bestätigte Vorgabe an, wenn eine aktuelle Rückmeldung vorliegt.
+- **Netzwerk** zeigt Download, Upload und WLAN-Signal direkt an. **Router live messen** ergänzt den Latenzverlauf und die Ereignisse. Auch mehrere Spitzen rund um dasselbe Scanende werden einzeln gezählt.
+
 ## 0.28.0
 
 - **Gamer Modus → Übersicht → Regeln testen** zeigt, welcher Modus bei den gerade laufenden Anwendungen gewinnen würde. Der Test erklärt die Reihenfolge der Treffer und ändert keine Einstellungen.

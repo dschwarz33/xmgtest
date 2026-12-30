@@ -1,5 +1,6 @@
 #include "quality.hpp"
 #include "curvepage.hpp"
+#include "../driver/xne16a25.h"
 #include "center_art.hpp"
 #include "curve_autosave.h"
 #include "language.hpp"
@@ -52,13 +53,32 @@ QVBoxLayout *panel(QVBoxLayout *parent,int stretch=0) {
 QString powerNotice(const curve::Curve &config) {
     return config.predictive ? ui::tr("Bei hoher CPU- und GPU-Leistung dürfen die Lüfter früher hochdrehen. ","High combined CPU and GPU power may speed up the fans earlier. ") : QString{};
 }
-QString fanState(const std::optional<curve::Duty> &target,int row,const QJsonObject &reading,bool fresh) {
-    const auto key=QString("ktc_xmg fan%1").arg(row+1);
-    const auto rpm=reading["fans"].toObject().value(key);
-    const bool valid=fresh && rpm.toInt(-1)>=0; // Only receives the filtered live view.
-    const auto percent=target ? QString::number(row==firstChannel ? target->fan1 : target->fan2)+" %" : ui::tr("k. A.","n/a");
-    return QString(ui::tr("Lüfter %1   %2   ·   %3","Fan %1   %2   ·   %3")).arg(row+1).arg(percent,
-        valid ? QString::number(rpm.toInt())+ui::tr(" U/min"," rpm") : ui::tr("Drehzahl fehlt","Speed unavailable"));
+QString fanState(const std::optional<curve::Duty> &target,int row,const QJsonObject &reading,bool running) {
+    // The preview does not include spin-up, hysteresis, slew limits or power
+    // assist. Never substitute it for confirmed PWM or infer RPM from it.
+    const auto channel=QString::number(row+1);
+    const auto key=QStringLiteral(KTC_DRIVER " fan")+channel;
+    const auto rpm=reading["fans"].toObject().value(key).toInt(-1);
+    QString speed;
+    if (rpm>=0 && rpm<=KTC_MAX_RPM) speed=QString::number(rpm)+ui::tr(" U/min"," rpm");
+    else {
+        const auto state=reading["quality"]["fans."+key]["state"];
+        if (state=="stale") speed=ui::tr("Drehzahl veraltet","Speed outdated");
+        else if (state=="error" || rpm>KTC_MAX_RPM) speed=ui::tr("Drehzahl ungültig","Invalid speed");
+        else speed=ui::tr("Drehzahl fehlt","Speed unavailable");
+    }
+    QString duty;
+    if (running) {
+        const auto applied=reading["fan_readback"+channel+"_pct"].toInt(-1);
+        const bool valid=reading["fan_mode"]=="program" && reading["fan_errno"]==0 &&
+                         applied>=0 && applied<=curve::maxDuty;
+        duty=valid?ui::tr("Bestätigt %1 %","Confirmed %1 %").arg(applied):
+                   ui::tr("Vorgabe unbestätigt","Target unconfirmed");
+    } else if (target) {
+        duty=ui::tr("Kurve %1 %","Curve %1 %").arg(row==firstChannel?target->fan1:target->fan2);
+    }
+    const auto line=ui::tr("Lüfter %1   %2","Fan %1   %2").arg(channel,speed);
+    return duty.isEmpty()?line:line+"   ·   "+duty;
 }
 }
 
@@ -316,20 +336,25 @@ CurvePage::CurvePage(QWidget *parent,bool forLogin):QWidget(parent) {
     title->addWidget(label(ui::tr("Lüfterkurve","Fan curve"),"heading"));
     title->addStretch();
     title->addWidget(live=label({}));
-    title->addSpacing(14);
-    title->addWidget(first=label({}));
-    title->addSpacing(14);
-    title->addWidget(second=label({}));
+    auto *feedback=new QHBoxLayout;
+    feedback->addWidget(first=label({}),1);
+    feedback->addWidget(second=label({}),1);
+    first->setObjectName("curveFan1Feedback");
+    second->setObjectName("curveFan2Feedback");
     live->setStyleSheet("color:"+accent.name());
     first->setStyleSheet("color:"+primary.name());
     second->setStyleSheet("color:"+secondary.name());
     body->addLayout(title);
+    body->addLayout(feedback);
     auto *channelsRow=new QHBoxLayout;
     body->addLayout(channelsRow);
     body->addWidget(plot=new CurvePlot(this),1);
     plot->setFocusPolicy(Qt::StrongFocus);
-    for (auto *item:{first,second})
-        item->setToolTip(ui::tr("Die Prozentzahl zeigt die Temperaturkurve ohne zusätzliche Kühlung. Die Drehzahl wird separat gemessen.","The percentage shows the base curve before additional cooling. Fan speed is measured separately."));
+    for (auto *item:{first,second}) {
+        item->setWordWrap(true);
+        item->setToolTip(ui::tr("Die gemessene Drehzahl in U/min kann einer neuen Vorgabe verzögert folgen. Bei Programmsteuerung siehst du die bestätigte Vorgabe, beim Mainboard die Kurvenvorschau.",
+                                "Measured RPM may lag a new target. Application control shows the confirmed duty. Under firmware control the curve is a preview."));
+    }
 
     editor=new QWidget;
     editor->setStyleSheet("QWidget#curveEditor {background:transparent;}");
@@ -866,8 +891,8 @@ void CurvePage::refresh() {
     } else {
         powerReadings->setText(ui::tr("Punkte senkrecht ziehen. Orange markiert die höhere Temperatur.","Drag vertically. Orange marks the higher temperature."));
     }
-    first->setText(fanState(target,firstChannel,reading,fresh));
-    second->setText(fanState(target,secondChannel,reading,fresh));
+    first->setText(fanState(target,firstChannel,reading,active));
+    second->setText(fanState(target,secondChannel,reading,active));
     plot->setEnabled(!locked());
     plot->showCurve(effective,hotter,selected);
     editor->setVisible(!application);

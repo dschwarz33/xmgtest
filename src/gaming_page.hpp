@@ -2,8 +2,10 @@
 #include "gaming_worker.hpp"
 #include <QJsonObject>
 #include <QWidget>
+#include <functional>
 #include <memory>
 
+class QBoxLayout;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -13,10 +15,12 @@ class QTimer;
 class QTableWidget;
 
 namespace ktc::gaming {
+class NetworkStrip;
 class Page final:public QWidget {
 public:
     explicit Page(std::shared_ptr<netdiag::Feed> feed,QWidget *parent=nullptr);
     ~Page() override;
+    std::function<void()> openDiagnostics,openModes;
     void shutdown();
     [[nodiscard]] bool settled() const;
     [[nodiscard]] bool uncertain() const;
@@ -30,10 +34,12 @@ public:
     void releaseModes();
     bool readyForMode();
 private:
+    void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void stopPreview();
-    void showMetrics(const Status &snapshot,bool live,bool idle,qint64 now);
+    void showMetrics(const Status &snapshot,bool live,bool idle);
+    void showEntries(const QList<Entry> &entries,bool preview);
     void toggle();
     void begin(const Options &options);
     void refresh();
@@ -46,6 +52,12 @@ private:
     Status last_;
     Timeline preview_;
     netdiag::LocalLink link_;
+    QList<Entry> previewEvents_,displayed_;
+    QString probeNotice_;
+    NetworkStrip *strip_;
+    QBoxLayout *columns_;
+    QPushButton *overview_;
+    QLabel *eventSource_,*empty_,*response_,*quality_;
     quint64 ticket_=0;
     QCheckBox *measure_;
     QLabel *monitor_;
@@ -61,7 +73,7 @@ private:
     QLineEdit *game_;
     QCheckBox *probe_,*guard_,*switch_;
     QPushButton *button_,*reload_;
-    QLabel *phase_,*guardState_,*latency_,*counts_,*spikes_,*nearby_,*notice_,*gameLabel_,*profileState_;
+    QLabel *phase_,*guardState_,*counts_,*spikes_,*nearby_,*notice_,*gameLabel_,*profileState_;
     QTimer *timer_,*draftTimer_;
     QTableWidget *table_;
 };

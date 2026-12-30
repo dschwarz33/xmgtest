@@ -29,12 +29,13 @@ public:
             (!high.isDouble() || point.value.toDouble()>high.toDouble())) high=point.value;
         return high;
     }
+    void clear() {
+        if (points_.empty()) return;
+        points_.clear();
+        update();
+    }
     void append(qint64 ms,int segment,QJsonValue value) {
-        if (ms<0) {
-            points_.clear();
-            update();
-            return;
-        }
+        if (ms<0) {clear();return;}
         if (segment!=segment_ || (!points_.empty() && points_.back().ms>=ms)) points_.clear();
         segment_=segment;
         points_.push_back({ms,value});
